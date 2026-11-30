@@ -813,14 +813,33 @@ useEffect(() => {
     }
   }, [])
 
+  /**
+   * Фокус сейчас внутри iframe плеера (пользователь работает с контролами Kodik).
+   * Тапы и движения мыши внутри iframe до нашего контейнера не доходят, поэтому
+   * признак «фокус в iframe» — единственный сигнал, что плеер всё ещё используется.
+   */
+  const isPlayerFrameFocused = useCallback(() => {
+    const frame = playerContainerRef.current?.querySelector("iframe")
+    return !!frame && document.activeElement === frame
+  }, [])
+
   const showUiAndResetTimer = useCallback(() => {
     setShowUi(true)
     clearUiTimer()
     if (showTranslationsMenuRef.current) return
-    uiTimerRef.current = setTimeout(() => {
+
+    const hideLater = () => {
+      // Пока пользователь в iframe, UI не прячем. Иначе прозрачный оверлей
+      // (z-20) снова встаёт поверх плеера и перехватывает клики по кнопкам Kodik,
+      // в том числе по кнопке «полный экран» в нижней панели.
+      if (isPlayerFrameFocused()) {
+        uiTimerRef.current = setTimeout(hideLater, UI_HIDE_DELAY)
+        return
+      }
       setShowUi(false)
-    }, UI_HIDE_DELAY)
-  }, [clearUiTimer])
+    }
+    uiTimerRef.current = setTimeout(hideLater, UI_HIDE_DELAY)
+  }, [clearUiTimer, isPlayerFrameFocused])
 
   useEffect(() => {
     return () => {
@@ -845,14 +864,24 @@ useEffect(() => {
     }
     window.addEventListener("mousemove", handleGlobalMouseMove, { passive: true })
 
+    // Клик/тап внутрь iframe уводит фокус из окна (window blur), а родитель
+    // при этом ничего не получает. Ловим это и показываем UI с контролами Kodik.
+    const handleWindowBlur = () => {
+      setTimeout(() => {
+        if (isPlayerFrameFocused()) showUiAndResetTimer()
+      }, 0)
+    }
+    window.addEventListener("blur", handleWindowBlur)
+
     showUiAndResetTimer()
 
     return () => {
       events.forEach((event) => container.removeEventListener(event, handleActivity))
       window.removeEventListener("mousemove", handleGlobalMouseMove)
+      window.removeEventListener("blur", handleWindowBlur)
       clearUiTimer()
     }
-  }, [isStarted, isLoading, hasError, showUiAndResetTimer, clearUiTimer])
+  }, [isStarted, isLoading, hasError, showUiAndResetTimer, clearUiTimer, isPlayerFrameFocused])
 
   useEffect(() => {
     if (!isStarted) return
