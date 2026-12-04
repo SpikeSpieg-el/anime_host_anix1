@@ -1,8 +1,9 @@
 /**
  * Регресс: кнопка «полный экран» в самом плеере Kodik не нажималась.
- * Прозрачный оверлей поверх iframe возвращался через 3.5 с, потому что
- * действия внутри iframe до родителя не доходят. Пока фокус в iframe,
- * UI (и оверлей, и зоны) не должны прятаться.
+ * Раньше прозрачный оверлей поверх iframe возвращался через 3.5 с, потому что
+ * действия внутри iframe до родителя не доходят; теперь оверлей убран, UI
+ * прячется, а клики по iframe доходят до контролов Kodik. Пока фокус в iframe,
+ * UI не прячется.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, createElement, type ComponentProps } from "react"
@@ -37,10 +38,10 @@ function stubFetch() {
   )
 }
 
-/** Оверлей (z-20) перехватывает клики, когда UI скрыт: там pointer-events-auto. */
-function overlayCapturesClicks(container: HTMLElement): boolean {
-  const overlay = container.querySelector(".z-20.absolute.inset-0")
-  return !!overlay && overlay.className.includes("pointer-events-auto")
+/** UI виден, пока хоть одна зона двойного тапа (z-30) в opacity-100. */
+function uiVisible(container: HTMLElement): boolean {
+  const zones = container.querySelectorAll("div.z-30")
+  return Array.from(zones).some((el) => el.className.includes("opacity-100"))
 }
 
 describe("KodikPlayer: фокус в iframe не даёт спрятать UI", () => {
@@ -92,12 +93,12 @@ describe("KodikPlayer: фокус в iframe не даёт спрятать UI", 
     return container
   }
 
-  it("без фокуса в iframe UI прячется через 3.5 с и оверлей снова ловит клики", async () => {
+  it("без фокуса в iframe UI прячется через 3.5 с", async () => {
     const el = await mountAndStart()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(UI_HIDE_DELAY + 100)
     })
-    expect(overlayCapturesClicks(el)).toBe(true)
+    expect(uiVisible(el)).toBe(false)
   })
 
   it("при фокусе в iframe UI не прячется, даже после таймаута", async () => {
@@ -113,6 +114,6 @@ describe("KodikPlayer: фокус в iframe не даёт спрятать UI", 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(UI_HIDE_DELAY * 3)
     })
-    expect(overlayCapturesClicks(el)).toBe(false)
+    expect(uiVisible(el)).toBe(true)
   })
 })

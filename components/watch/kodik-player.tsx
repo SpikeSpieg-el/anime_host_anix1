@@ -829,9 +829,9 @@ useEffect(() => {
     if (showTranslationsMenuRef.current) return
 
     const hideLater = () => {
-      // Пока пользователь в iframe, UI не прячем. Иначе прозрачный оверлей
-      // (z-20) снова встаёт поверх плеера и перехватывает клики по кнопкам Kodik,
-      // в том числе по кнопке «полный экран» в нижней панели.
+      // Пока пользователь в iframe, UI не прячем. Иначе UI прячется, зоны
+      // двойного тапа уходят в pointer-events-none, а клики по iframe доходят
+      // до контролов Kodik (в том числе до кнопки «полный экран»).
       if (isPlayerFrameFocused()) {
         uiTimerRef.current = setTimeout(hideLater, UI_HIDE_DELAY)
         return
@@ -1323,15 +1323,6 @@ useEffect(() => {
         </div>
       ) : (
         <>
-          {/* Интерактивный оверлей */}
-          <div
-            className={`absolute inset-0 z-20 bg-transparent transition-opacity duration-300 ${
-              showUi ? "pointer-events-none opacity-0" : "pointer-events-auto opacity-0 cursor-default"
-            }`}
-            onClick={showUiAndResetTimer}
-            onMouseMove={showUiAndResetTimer}
-          />
-
           {/* Зоны двойного тапа */}
           <div
             className={`absolute left-0 top-12 bottom-16 w-[40px] z-30 cursor-pointer pointer-events-auto touch-none transition-opacity duration-300 ${
