@@ -3,6 +3,7 @@ import {
   invalidateKodikToken,
   KODIK_API_URL,
 } from "./kodik-token"
+import { pickPlayerQuality, withQualityInUrl } from "./kodik-player-logic"
 
 export interface KodikEpisode {
   id: string
@@ -264,7 +265,14 @@ export async function getAnimeTranslationsResult(
         type: tr.type || "voice",
         quality: r.quality || "",
         episodesCount: r.episodes_count ?? 0,
-        playerLink: r.link || "",
+        // Стартовый ярус ссылки — не константа: Kodik в `link` кладёт свой
+        // «рекомендуемый» (обычно /720p), а метка качества описывает этот
+        // конкретный релиз. Поднимаем ярус только когда он реально известен
+        // из данных Kodik — выдуманный /1080p у тайтла без 1080 не играет.
+        playerLink: withQualityInUrl(
+          r.link || "",
+          pickPlayerQuality(r.quality, r.link)
+        ),
         seasons: r.seasons,
       })
     }

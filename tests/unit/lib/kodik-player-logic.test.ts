@@ -3,6 +3,7 @@ import {
   AUTO_PROMPT_TAIL_SEC,
   extractEndingTimings,
   getMaxEpisodeFromSeasons,
+  getQualityHeight,
   getTranslationMaxEpisode,
   hasNextEpisode,
   isEndingPromptAllowed,
@@ -13,8 +14,11 @@ import {
   isVideoEndedEvent,
   MIN_PROMPT_CURRENT_SEC,
   parseSeconds,
+  pickPlayerQuality,
+  qualityFromUrl,
   resolveMaxEpisode,
   trustedDuration,
+  withQualityInUrl,
   type KodikSeasonsMap,
 } from "@/lib/kodik-player-logic"
 
@@ -354,5 +358,105 @@ describe("extractEndingTimings", () => {
 
   it("игнорирует опенинг целиком", () => {
     expect(extractEndingTimings({ type: "opening", ending_start: 1300 })).toBeNull()
+  })
+})
+
+/* ------------------------------------------------------------------ */
+/* Качество исходника                                                  */
+/* ------------------------------------------------------------------ */
+
+describe("getQualityHeight", () => {
+  it("читает ярус из метки Kodik", () => {
+    expect(getQualityHeight("BDRip 1080p")).toBe(1080)
+    expect(getQualityHeight("WEB-DL 720p")).toBe(720)
+    expect(getQualityHeight("HDTVRip 480p")).toBe(480)
+  })
+
+  it("понимает запись через x и без буквы p", () => {
+    expect(getQualityHeight("1920x1080")).toBe(1080)
+    expect(getQualityHeight("1280x720")).toBe(720)
+  })
+
+  it("не выдумывает ярус по типу рипа", () => {
+    // «BDRip» встречается и у 480p, и у 1080p — цифр разрешения в метке нет,
+    // значит и стартовый ярус задавать нечем: пусть решает сервер Kodik.
+    expect(getQualityHeight("BDRip")).toBeUndefined()
+    expect(getQualityHeight("")).toBeUndefined()
+    expect(getQualityHeight(undefined)).toBeUndefined()
+  })
+
+  it("игнорирует нестандартные разрешения", () => {
+    expect(getQualityHeight("576p")).toBeUndefined()
+  })
+})
+
+describe("qualityFromUrl", () => {
+  it("достаёт ярус из пути ссылки Kodik", () => {
+    expect(qualityFromUrl("//kodikplayer.com/serial/1/hash/720p")).toBe("720p")
+    expect(qualityFromUrl("https://kodikplayer.com/serial/1/hash/1080p/3")).toBe("1080p")
+  })
+
+  it("не находит ярус, если в ссылке его нет", () => {
+    expect(qualityFromUrl("https://kodikplayer.com/serial/1/hash")).toBeUndefined()
+  })
+})
+
+describe("pickPlayerQuality", () => {
+  it("берёт максимум из метки озвучки и яруса ссылки", () => {
+    // Метка утверждает 1080 — ссылка со старым /720p это не отменяет.
+    expect(pickPlayerQuality("BDRip 1080p", "//kodikplayer.com/serial/1/h/720p")).toBe(1080)
+    // Ссылка уже на 1080, метка по старинке 720p — понижать нечего.
+    expect(pickPlayerQuality("BDRip 720p", "//kodikplayer.com/serial/1/h/1080p")).toBe(1080)
+  })
+
+  it("не поднимает ярус выше того, что сказал источник", () => {
+    // Это главная защита от «не существует»: у тайтла нет 1080, и мы его
+    // не выдумываем — стартовым остаётся 720.
+    expect(pickPlayerQuality("WEB-DL 720p", "//kodikplayer.com/serial/1/h/720p")).toBe(720)
+    expect(pickPlayerQuality("HDTVRip 480p", "//kodikplayer.com/serial/1/h/480p")).toBe(480)
+  })
+
+  it("не просит 4K: у Kodik потолок — 1080", () => {
+    expect(pickPlayerQuality("UHD 2160p", "//kodikplayer.com/serial/1/h/1080p")).toBe(1080)
+  })
+
+  it("падает обратно на ярус ссылки, когда метка без цифр", () => {
+    expect(pickPlayerQuality("BDRip", "//kodikplayer.com/serial/1/h/1080p")).toBe(1080)
+    expect(pickPlayerQuality(undefined, "//kodikplayer.com/serial/1/h/720p")).toBe(720)
+  })
+})
+
+describe("withQualityInUrl", () => {
+  it("подменяет стартовый ярус, не трогая id и hash", () => {
+    expect(withQualityInUrl("//kodikplayer.com/serial/1/abc/720p", 1080)).toBe(
+      "//kodikplayer.com/serial/1/abc/1080p"
+    )
+  })
+
+  it("не задевает номер серии в хвосте ссылки", () => {
+    expect(withQualityInUrl("//kodikplayer.com/serial/1/abc/720p/3", 1080)).toBe(
+      "//kodikplayer.com/serial/1/abc/1080p/3"
+    )
+  })
+
+  it("дописывает ярус, если в ссылке его нет", () => {
+    expect(withQualityInUrl("//kodikplayer.com/serial/1/abc", 1080)).toBe(
+      "//kodikplayer.com/serial/1/abc/1080p"
+    )
+    expect(withQualityInUrl("//kodikplayer.com/serial/1/abc/", 720)).toBe(
+      "//kodikplayer.com/serial/1/abc/720p"
+    )
+  })
+
+  it("дописывает ярус перед query-строкой, а не после", () => {
+    expect(withQualityInUrl("//kodikplayer.com/serial/1/abc?translations=true", 1080)).toBe(
+      "//kodikplayer.com/serial/1/abc/1080p?translations=true"
+    )
+  })
+
+  it("не меняет ссылку, если ярус неизвестен", () => {
+    expect(withQualityInUrl("//kodikplayer.com/serial/1/abc/720p", undefined)).toBe(
+      "//kodikplayer.com/serial/1/abc/720p"
+    )
   })
 })
