@@ -34,7 +34,11 @@ export async function GET(request: NextRequest) {
     `https://kodikplayer.com/find-player` +
     `?shikimoriID=${encodeURIComponent(shikimoriId)}` +
     `&episode=${encodeURIComponent(episode)}` +
-    `&quality=720&no_ads=true&no_provider_ads=true` +
+    // `quality` Kodik игнорирует — ярус задаёт только суффикс `/<N>p` в ссылке
+    // плеера, а find-player ярус не принимает вовсе: получаем серверный
+    // дефолт Kodik. Стартовый ярус выше 720 поднимается там, где он известен,
+    // — в списке озвучек (/api/player/translations → lib/kodik.ts).
+    `&no_ads=true&no_provider_ads=true` +
     `&block_blocked_countries=true&hide_selectors=true`
 
   const token = createPlayerToken(playerUrl)

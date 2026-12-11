@@ -452,3 +452,90 @@ export function extractEndingTimings(payload: any): EndingRange | null {
 
   return null
 }
+
+/* ------------------------------------------------------------------ */
+/* Качество исходника                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Доступные ярусы качества Kodik, от младшего к старшему.
+ *
+ * Kodik отдаёт по одному HLS-манифесту на ярус — адаптивного master-плейлиста
+ * нет, поэтому «попросить 1080» у плеера нельзя. Единственное, что в наших
+ * руках: суффикс пути в ссылке (`/720p`) задаёт СТАРТОВЫЙ ярус. Ставить туда
+ * 1080 всем подряд нельзя — у большинства тайтлов такого яруса нет, и Kodik
+ * отдаёт страницу «не существует». Поэтому ярус берём из метки качества,
+ * которую вернул API для конкретной озвучки (`BDRip 1080p`, `WEB-DL 720p`…).
+ */
+const KNOWN_QUALITY_HEIGHTS: readonly number[] = [360, 480, 720, 1080, 2160]
+
+/** Потолок, который Kodik реально отдаёт в плеере (4K там не бывает). */
+const MAX_KODIK_QUALITY_HEIGHT = 1080
+
+/**
+ * Ярус качества из метки Kodik (`"BDRip 720p"`, `"WEB-DL 1080p"`, `"HDTVRip"`).
+ *
+ * Возвращает `undefined`, если в метке нет цифр разрешения: выдумывать ярус
+ * по типу рипа нельзя — «BDRip» без числа встречается и у 480p, и у 1080p.
+ */
+export function getQualityHeight(quality?: string | null): number | undefined {
+  if (!quality) return undefined
+  // `(\d{3,4})` + `p` ловит «720p», «1080P»; отдельно — «1280x720».
+  const withP = quality.match(/(\d{3,4})\s*p(?![a-z])/i)
+  const heightRaw = withP?.[1] ?? quality.match(/x(\d{3,4})(?!\d)/i)?.[1]
+  if (!heightRaw) return undefined
+  const height = Number(heightRaw)
+  return KNOWN_QUALITY_HEIGHTS.includes(height) ? height : undefined
+}
+
+/**
+ * Стартовый ярус для ссылки на плеер: максимум из метки озвучки и яруса,
+ * который уже стоит в ссылке Kodik.
+ *
+ * Зачем второй источник: Kodik в `link` кладёт свой «рекомендуемый» ярус
+ * (`/720p` обычно), но у 1080-тайтлов там может стоять `/1080p`. Понижать
+ * его меткой `BDRip 720p` (её иногда пишут по старинке даже при наличии
+ * 1080) смысла нет — берём что выше. А вот выдумывать ярус выше обоих
+ * нельзя: `/1080p` у тайтла без 1080 отдаёт «страницы не существует»,
+ * поэтому результат ограничен [MIN, MAX] из того, что нам реально сказали.
+ */
+export function pickPlayerQuality(
+  qualityLabel?: string | null,
+  linkUrl?: string | null
+): number | undefined {
+  const fromLabel = getQualityHeight(qualityLabel)
+  const fromLink = getQualityHeight(linkUrl ? qualityFromUrl(linkUrl) : undefined)
+  if (fromLabel === undefined) return fromLink
+  if (fromLink === undefined) return fromLabel
+  // Выше 1080 у Kodik ярусов не бывает: плеер отдаёт 240/360/480/720, реже
+  // 1080. Заявлять в пути /2160p — значит просить страницу, которой нет.
+  return Math.min(Math.max(fromLabel, fromLink), MAX_KODIK_QUALITY_HEIGHT)
+}
+
+/** Ярус, уже вписанный в путь ссылки Kodik (`.../serial/1/hash/720p`). */
+export function qualityFromUrl(url: string): string | undefined {
+  const match = url.match(/\/(\d{3,4})p(?=[/?#]|$)/i)
+  return match ? `${match[1]}p` : undefined
+}
+
+/**
+ * Подменяет стартовый ярус в ссылке Kodik, не трогая остальное
+ * (id, hash, хвосты вида `/serial/<id>/<hash>/720p/<episode>`).
+ *
+ * Если яруса в пути нет вовсе (`/serial/<id>/<hash>`), он дописывается:
+ * Kodik понимает и такой вид. `undefined` — ярус неизвестен, ссылка
+ * остаётся как есть (никакой догадки).
+ */
+export function withQualityInUrl(url: string, height?: number): string {
+  if (!height) return url
+  if (/\/(\d{3,4})p(?=[/?#]|$)/i.test(url)) {
+    return url.replace(/\/(\d{3,4})p(?=[/?#]|$)/i, `/${height}p`)
+  }
+
+  // Отделяем query/hash, чтобы ярус встал в конец пути.
+  const cut = url.search(/[?#]/)
+  const path = cut === -1 ? url : url.slice(0, cut)
+  const tail = cut === -1 ? "" : url.slice(cut)
+  const cleanPath = path.endsWith("/") ? path.slice(0, -1) : path
+  return `${cleanPath}/${height}p${tail}`
+}

@@ -718,7 +718,10 @@ useEffect(() => {
       no_provider_ads: "true",
       hide_selectors: "true",
       autoplay: isStarted ? "1" : "0",
-      quality: "720",
+      // Параметра качества у Kodik нет: `quality=...` плеер игнорирует, а
+      // стартовый ярус задаёт суффикс `/<N>p` в самой ссылке — он уже выставлен
+      // на сервере по метке качества озвучки (lib/kodik.ts, pickPlayerQuality).
+      // Поэтому здесь никакой константы быть не должно.
     })
 
     if (episode && episode > 0) {
