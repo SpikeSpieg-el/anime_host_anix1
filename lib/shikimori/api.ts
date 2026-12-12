@@ -2,7 +2,7 @@ import { BASE_URL, HEADERS, GENRES_MAP } from "./config";
 import { shikimoriJson } from "./client";
 import { transformAnime, transformTopic, transformAnimeCalendar } from "./transformers";
 import { getAnimeBackdrop } from "./images";
-import { isAnimeSafe, normalizeShikimoriUrl, upgradeShikimoriUrl } from "./utils";
+import { isAnimeSafe, normalizeShikimoriUrl, upgradeShikimoriUrl, isAnimeNodeUrl } from "./utils";
 import { parseAnimeQuery } from "./smart-search";
 import { smartAnimeSearch } from "./search-engine";
 import { Anime, CatalogFilters, FranchiseItem, NewsItem, RecommendationReason, ShikimoriAnime, WeeklySchedule } from "./types";
@@ -362,7 +362,7 @@ export async function getAnimeFranchise(id: string): Promise<FranchiseItem[]> {
   const data = await shikimoriJson<any | null>(`${BASE_URL}/animes/${id}/franchise`, { next: { revalidate: 21600 } }, { fallback: null });
   if (!data) return [];
 
-  const nodes = data.nodes.filter((node: any) => node.url?.startsWith('/animes/'));
+  const nodes = data.nodes.filter((node: any) => isAnimeNodeUrl(node.url));
   // У франшизы «Ван-Пис» 30+ узлов, и каждый раньше тянулся ПОСЛЕДОВАТЕЛЬНО:
   // shikimoriJson держит 200 мс паузы между запросами, то есть одна
   // /watch-страница платила до 6 секунд только за этот цикл. Теперь узлы
