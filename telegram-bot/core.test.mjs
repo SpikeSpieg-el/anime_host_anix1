@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { commandOf, createCode, errorLabel, shouldNotify, scanEpisodes } from './core.mjs'
+import { channelMarkup, commandOf, createCode, errorLabel, shouldNotify, scanEpisodes } from './core.mjs'
 
 test('codes match the existing website API', () => {
   for (let i = 0; i < 100; i++) assert.match(createCode(), /^[A-HJ-NP-Z2-9]{8}$/)
@@ -148,4 +148,11 @@ test('a scan with no eligible subscriptions returns a zero summary', async () =>
   assert.deepEqual(stats, { subscriptions: 0, titles: 0, checked: 0, seeded: 0, sent: 0,
     invalidIds: 0, sourceErrors: 0, sendErrors: 0, dbErrors: 0 })
   assert.deepEqual(f.fetches, [])
+})
+
+test('channel is accessible from start and sync without forwarding a link code', () => {
+  for (const cmd of ['/start', '/sync']) {
+    assert.equal(channelMarkup(cmd).reply_markup.inline_keyboard[0][0].url, 'https://t.me/Weebix')
+  }
+  assert.deepEqual(channelMarkup('/link'), {})
 })

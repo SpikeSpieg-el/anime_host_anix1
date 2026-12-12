@@ -1,5 +1,7 @@
 "use client"
 
+import { TelegramChannelLink } from "@/components/shared/telegram-channel-link"
+
 /**
  * Список отслеживаемых тайтлов (`/subscriptions`).
  *
@@ -601,6 +603,7 @@ export default function SubscriptionsPage() {
           </div>
         ) : (
           <>
+            <div className="mb-3"><TelegramChannelLink location="subscriptions" /></div>
             {/* Подсказка про Telegram-бота.
                 Сайт присылает пуши и колокольчик, но подписчики обычно не знают,
                 что те же уведомления может доставлять бот сообщением. Показываем
@@ -611,9 +614,9 @@ export default function SubscriptionsPage() {
                   <Send className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
                   {telegramLink.linked
                     ? telegramLink.notificationsEnabled
-                      ? "Уведомления о новых сериях могут приходить и в Telegram: бот присылает сообщение по каждому тайтлу из этого списка."
+                      ? "Уведомления о новых сериях могут приходить и в Telegram: бот проверяет только тайтлы с включённым пунктом «Новые серии». Озвучки отслеживаются на сайте."
                       : "Telegram-бот привязан, но уведомления в нём сейчас выключены — на сайте они продолжат приходить."
-                    : "Уведомления о новых сериях можно получать в Telegram: привяжите бота — он сам напишет, когда по тайтлу из списка выйдет серия."}
+                    : "Уведомления о новых сериях можно получать в Telegram: привяжите бота и включите «Новые серии» у нужных тайтлов."}
                 </p>
                 <Button asChild size="sm" variant="outline" className="h-9 shrink-0 rounded-xl border-border bg-secondary/50 text-xs text-muted-foreground transition-all hover:border-primary hover:text-foreground dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-300 dark:hover:text-white sm:text-sm">
                   <Link href="/link">

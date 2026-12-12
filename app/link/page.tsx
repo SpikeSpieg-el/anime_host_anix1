@@ -1,5 +1,7 @@
 "use client"
 
+import { TelegramChannelLink } from "@/components/shared/telegram-channel-link"
+
 import { Suspense, useCallback, useEffect, useState } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { useAuth } from "@/components/auth/auth-provider"
@@ -242,7 +244,7 @@ const handleNotificationsToggle = async (enabled: boolean) => {
           <div className="space-y-2">
             <h1 className="text-2xl font-bold tracking-tight">Привязка Telegram</h1>
             <p className="text-muted-foreground text-sm">
-              Войдите в аккаунт Weebx, чтобы бот знал, кому отправлять уведомления о новых сериях и озвучках.
+              Войдите в аккаунт Weebx, чтобы бот знал, кому отправлять уведомления о новых сериях. Уведомления об озвучке остаются на сайте.
             </p>
           </div>
 
@@ -253,9 +255,10 @@ const handleNotificationsToggle = async (enabled: boolean) => {
             Войти в аккаунт
           </a>
 
+          <TelegramChannelLink location="link_guest" />
           {rawCode && (
             <p className="text-xs text-muted-foreground/80">
-              Код из ссылки сохранится и применится сразу после входа.
+              После входа подтвердите привязку по коду из ссылки.
             </p>
           )}
         </div>
@@ -285,7 +288,7 @@ const handleNotificationsToggle = async (enabled: boolean) => {
           </div>
           <h1 className="text-2xl font-bold tracking-tight">Telegram-уведомления</h1>
           <p className="text-muted-foreground text-sm">
-            Получайте мгновенные оповещения о релизах любимых тайтлов
+            Бот проверяет выход новых серий по вашим подпискам.
           </p>
         </div>
 
@@ -431,6 +434,8 @@ const handleNotificationsToggle = async (enabled: boolean) => {
             </div>
           </div>
         )}
+
+        <TelegramChannelLink location={currentLink?.linked ? "linked" : "link"} />
 
         {/* Справка */}
         <div className="border-t border-border pt-4">

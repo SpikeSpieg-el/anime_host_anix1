@@ -10,6 +10,12 @@ export function commandOf(message) {
   return (message.text || '').trim().split(/\s/)[0].split('@')[0].toLowerCase()
 }
 
+// Only attach the channel to help/status, never to a private link code or episode delivery.
+export function channelMarkup(command) {
+  if (command !== '/start' && command !== '/sync') return {}
+  return { reply_markup: { inline_keyboard: [[{ text: 'Канал Weebx · @Weebix', url: 'https://t.me/Weebix' }]] } }
+}
+
 export function shouldNotify(subscription, aired, cursor) {
   return subscription.notify_new_episodes === true && Number.isInteger(aired) &&
     aired > Math.max(0, Number(subscription.baseline_episode) || 0, Number(cursor) || 0)
