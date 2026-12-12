@@ -84,6 +84,7 @@ export default function CardEditorPage() {
   const [showJsonInput, setShowJsonInput] = useState(false)
   const [copied, setCopied] = useState(false)
   const [giftLink, setGiftLink] = useState("")
+  const [giftPost, setGiftPost] = useState("")
   const giftQrCanvasRef = useRef<HTMLCanvasElement>(null)
   
   const [card, setCard] = useState<Partial<Card>>({
@@ -314,6 +315,16 @@ export default function CardEditorPage() {
     if (origin.hostname === "0.0.0.0") origin.hostname = "localhost"
     const link = `${origin.origin}/gift/${token}`
     setGiftLink(link)
+    // Snapshot the card at token creation, not the potentially edited form at copy time.
+    const until = new Date(Date.now() + 30 * 86400000).toLocaleString("ru-RU", {
+      timeZone: "Europe/Moscow", dateStyle: "long", timeStyle: "short",
+    })
+    setGiftPost([
+      `🎁 Карта «${finalCard.name}» в подарок от Weebx`,
+      `Откройте ссылку и войдите на сайт или зарегистрируйтесь, чтобы добавить карту в коллекцию. Ссылка действует до ${until} МСК.`,
+      link,
+      "Подпишитесь на @Weebix, чтобы не пропустить следующие раздачи!",
+    ].join("\n\n"))
 
     try {
       await navigator.clipboard.writeText(link)
@@ -907,10 +918,10 @@ export default function CardEditorPage() {
               {/* Generate a shareable gift link and QR code */}
               <div className="space-y-3 p-4 bg-indigo-950/30 rounded-2xl border border-indigo-500/20">
                   <Label className="flex items-center gap-2 text-sm font-bold">
-                    <Gift className="w-4 h-4 text-indigo-400" /> Подарок по QR-коду
+                    <Gift className="w-4 h-4 text-indigo-400" /> Подарок по QR-коду или в Telegram
                   </Label>
                   <p className="text-[10px] text-indigo-200/60">
-                    Сгенерируйте ссылку для регистрации с этой картой и покажите QR-код получателю.
+                    Ссылка действует 30 дней. Карту может получить любой пользователь со ссылкой, даже без подписки на канал.
                   </p>
                   <Button
                     onClick={handleGenerateGiftLink}
@@ -949,6 +960,21 @@ export default function CardEditorPage() {
                       <p className="w-full break-all text-center font-mono text-xs text-slate-700">
                         {giftLink}
                       </p>
+                      <Button type="button" className="bg-sky-700 text-white hover:bg-sky-800"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(giftPost)
+                            toast.success("Пост скопирован. Вставьте его в @Weebix")
+                          } catch {
+                            toast.error("Не удалось скопировать пост. Скопируйте текст вручную")
+                          }
+                        }}>
+                        Скопировать пост для @Weebix
+                      </Button>
+                      <details className="w-full text-xs text-slate-700">
+                        <summary className="cursor-pointer">Текст поста</summary>
+                        <p className="mt-2 whitespace-pre-wrap break-words">{giftPost}</p>
+                      </details>
                     </div>
                   )}
               </div>

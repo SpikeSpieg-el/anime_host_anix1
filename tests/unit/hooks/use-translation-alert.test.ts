@@ -16,7 +16,7 @@ const USER_ID = "user-1"
 const ANIME_ID = "64510"
 
 /** Что лежит в `title_subscriptions` на момент клика. */
-type ExistingRow = { notify_new_episodes: boolean; notify_dub: boolean } | null
+type ExistingRow = { notify_new_episodes: boolean; notify_dub: boolean; baseline_episode?: number; last_notified_episode?: number } | null
 
 /** Последняя строка, ушедшая в `title_subscriptions`. */
 let writtenRow: Record<string, unknown> | null = null
@@ -42,16 +42,19 @@ function installSupabaseMock(existing: ExistingRow) {
       is: () => builder,
       order: () => builder,
       limit: () => builder,
-      upsert: (row: Record<string, unknown>) => {
+      upsert: (row: Record<string, unknown>, options?: { ignoreDuplicates?: boolean }) => {
         mode = "upsert"
         // Следим только за интересующей таблицей: запись ожидания озвучки —
         // не то, что здесь проверяется.
-        if (table === "title_subscriptions") writtenRow = row
+        if (table === "title_subscriptions") writtenRow = existing && options?.ignoreDuplicates ? { ...existing } : row
         return Promise.resolve({ data: null, error: null })
       },
       update: (row: Record<string, unknown>) => {
         mode = "update"
-        if (table === "title_subscriptions") updatedRow = row
+        if (table === "title_subscriptions") {
+          updatedRow = row
+          if (writtenRow) writtenRow = { ...writtenRow, ...row }
+        }
         return builder
       },
       delete: () => {
@@ -183,13 +186,16 @@ describe("плашка «Озвучка не найдена» не включа�
     // Обратная сторона: человек подписался на серии кнопкой «Следить за
     // тайтлом», потом нажал «Уведомить меня» в плеере. Плашка обещает только
     // озвучку — и не должна молча отменять то, про что человек не говорил.
-    installSupabaseMock({ notify_new_episodes: true, notify_dub: false })
+    installSupabaseMock({ notify_new_episodes: true, notify_dub: false, baseline_episode: 8, last_notified_episode: 9 })
     await mountHook()
 
     await act(async () => {
       await handle!.subscribe(PLATE)
     })
 
+    expect(updatedRow).toEqual({ notify_dub: true })
+    expect(writtenRow!.baseline_episode).toBe(8)
+    expect(writtenRow!.last_notified_episode).toBe(9)
     expect(writtenRow!.notify_new_episodes).toBe(true)
     expect(writtenRow!.notify_dub).toBe(true)
   })

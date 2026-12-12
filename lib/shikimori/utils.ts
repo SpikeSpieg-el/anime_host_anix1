@@ -25,6 +25,21 @@ export function upgradeShikimoriUrl(url: string): string {
     .replace('_preview', '_original');
 }
 
+/**
+ * Является ли url узла франшизы ссылкой на аниме.
+ *
+ * Shikimori отдаёт то `/animes/:slug`, то протокольно-относительный
+ * `//shikimori.io/animes/:slug` (именно так приходят узлы сейчас), то
+ * абсолютный `https://shikimori.io/animes/:slug`. Для запроса нужен node.id,
+ * а url — лишь проверка, что узел действительно ведёт на аниме, а не на
+ * группу, персонажа или фрагмент.
+ */
+export function isAnimeNodeUrl(url: unknown): boolean {
+  if (typeof url !== "string" || !url) return false;
+  const path = url.replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/]+/i, "");
+  return path.startsWith("/animes/");
+}
+
 // --- Transliteration ---
 export function transliterateRuToEn(text: string): string {
   const map: Record<string, string> = {

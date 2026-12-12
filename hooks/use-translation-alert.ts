@@ -47,8 +47,6 @@ import {
 } from "@/lib/translation-alerts"
 import {
   SUBSCRIPTIONS_CHANGED_EVENT,
-  mapSubscriptionRow,
-  mergeSubscriptionChannels,
   toSubscriptionRow,
 } from "@/lib/title-subscriptions"
 
@@ -176,57 +174,26 @@ export function useTranslationAlert(animeId?: string | null): UseTranslationAler
 
         // Отражаем то же намерение в общем списке подписок.
         //
-        // Именно чтение перед записью, а не слепой upsert: плашка обещает
-        // только озвучку, и полная запись стёрла бы `notify_new_episodes` у
-        // человека, который уже подписался на новые серии с этой страницы.
-        // Ошибку здесь не поднимаем: ожидание озвучки уже записано, и оно
-        // важнее косметики списка.
-        const { data: existingRows } = await supabase
+        // Не перезаписываем счётчик вышедших серий числом озвученных серий
+        // и не сбрасываем уже доставленные уведомления при добавлении озвучки.
+        const table = supabase.from("title_subscriptions")
+        const { error: insertError } = await table.upsert(
+          toSubscriptionRow(userId, {
+            animeId: String(animeId),
+            animeTitle: next.animeTitle,
+            poster: next.poster ?? null,
+            notifyNewEpisodes: false,
+            notifyDub: true,
+            baselineEpisode: next.baselineEpisode,
+          }, { source: "translation_alert" }),
+          { onConflict: "user_id,anime_id", ignoreDuplicates: true },
+        )
+        const { error: subscriptionError } = insertError ? { error: insertError } : await supabase
           .from("title_subscriptions")
-          .select("notify_new_episodes, notify_dub")
+          .update({ notify_dub: true })
           .eq("user_id", userId)
           .eq("anime_id", String(animeId))
-          .limit(1)
-
-        const existingRow = existingRows?.[0] ?? null
-
-        // Строки нет — значит и обещания по сериям не было.
-        //
-        // Раньше здесь подставлялся синтетический ряд с `null` в колонках, а
-        // `mapSubscriptionRow` читает `null` как «значение неизвестно» и
-        // трактует его как `true`. В итоге первый же клик по «Уведомить меня»
-        // в плеере молча включал ожидание новых серий: человек просил сообщить
-        // про озвучку, а получал ещё и «вышла серия 13» на тайтл, за которым
-        // не следил. Ровно то расширение обещания, которого плашка не делает.
-        const existing = existingRow
-          ? mapSubscriptionRow({
-              anime_id: String(animeId),
-              notify_new_episodes: existingRow.notify_new_episodes,
-              notify_dub: existingRow.notify_dub,
-            })
-          : null
-
-        const channels = mergeSubscriptionChannels(existing, {
-          notifyNewEpisodes: false,
-          notifyDub: true,
-        })
-
-        const { error: subscriptionError } = await supabase.from("title_subscriptions").upsert(
-          {
-            ...toSubscriptionRow(
-              userId,
-              {
-                animeId: String(animeId),
-                animeTitle: next.animeTitle,
-                poster: next.poster ?? null,
-                ...channels,
-                baselineEpisode: next.baselineEpisode,
-              },
-              { source: "translation_alert" },
-            ),
-          },
-          { onConflict: "user_id,anime_id" },
-        )
+          .eq("notify_dub", false)
         if (subscriptionError) {
           console.warn("[translation-alert] подписка не отражена в списке:", subscriptionError.message)
         }

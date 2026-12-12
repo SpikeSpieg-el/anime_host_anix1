@@ -8,6 +8,7 @@ import {
   isAnimeSafe,
   isHentaiShikimoriAnime,
   generateArtPoster,
+  isAnimeNodeUrl,
 } from "@/lib/shikimori/utils"
 import { transformAnimeCalendar, toLinkedAnimeFromShikimori, transformTopic } from "@/lib/shikimori/transformers"
 import {
@@ -38,6 +39,26 @@ describe("shikimori config", () => {
     expect(HENTAI_GENRE_IDS).not.toContain(33)
     expect(HENTAI_GENRE_IDS).not.toContain(34)
     expect(HENTAI_GENRE_IDS).toEqual(expect.arrayContaining([12, 59, 61, 539, 540]))
+  })
+})
+
+describe("franchise node url check", () => {
+  it("принимает все три формата ссылки на аниме", () => {
+    // Старый формат и текущий протокольно-относительный (именно так Shikimori
+    // отдаёт узлы франшизы сейчас — из-за отсева «порядок просмотра» пустел).
+    expect(isAnimeNodeUrl("/animes/61987-monolog-farmatsevta-3")).toBe(true)
+    expect(isAnimeNodeUrl("//shikimori.io/animes/61987-monolog-farmatsevta-3")).toBe(true)
+    expect(isAnimeNodeUrl("https://shikimori.one/animes/61987-monolog-farmatsevta-3")).toBe(true)
+  })
+
+  it("отсеивает не-аниме узлы и мусор", () => {
+    expect(isAnimeNodeUrl("//shikimori.io/groups/5")).toBe(false)
+    expect(isAnimeNodeUrl("/characters/1234")).toBe(false)
+    expect(isAnimeNodeUrl("not-anime/animes/1")).toBe(false)
+    expect(isAnimeNodeUrl("")).toBe(false)
+    expect(isAnimeNodeUrl(undefined)).toBe(false)
+    expect(isAnimeNodeUrl(null)).toBe(false)
+    expect(isAnimeNodeUrl(42)).toBe(false)
   })
 })
 

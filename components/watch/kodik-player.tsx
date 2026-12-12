@@ -35,8 +35,10 @@ interface KodikPlayerProps {
    * сайт всё равно зажмёт номер серии этим значением.
    */
   maxEpisode?: number
+  airedEpisodes?: number
   /** ID аниме из базы (для подписки на уведомления) */
   animeId?: string
+  onWaitingChange?: (waiting: boolean) => void
   onStart?: () => void
   onCountryChange?: (country: string) => void
   onRegionDetected?: (isRussia: boolean) => void
@@ -117,7 +119,9 @@ export function KodikPlayer({
   poster,
   episode,
   maxEpisode,
+  airedEpisodes,
   animeId,
+  onWaitingChange,
   onStart,
   onCountryChange,
   onRegionDetected,
@@ -1235,6 +1239,9 @@ useEffect(() => {
   // просто обрезались. В режиме ожидания на <640px блок растёт по контенту
   // (плашка идёт в потоке), а жёсткие 16:9 возвращаются на sm+.
   const showComingSoonPlate = !isStarted && showComingSoonBanner
+  useEffect(() => {
+    onWaitingChange?.(showComingSoonPlate && !translationsFailed)
+  }, [onWaitingChange, showComingSoonPlate, translationsFailed])
 
   return (
     <div
@@ -1264,7 +1271,7 @@ useEffect(() => {
                 animeId={animeId || shikimoriId}
                 shikimoriId={shikimoriId}
                 poster={poster}
-                baselineEpisode={maxEpisode}
+                baselineEpisode={airedEpisodes ?? maxEpisode}
                 reason={
                   translations.length === 0
                     ? translationsFailed

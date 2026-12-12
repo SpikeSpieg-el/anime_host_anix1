@@ -1,7 +1,7 @@
 import pg from 'pg'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { commandOf, createCode, errorLabel, scanEpisodes } from './core.mjs'
+import { channelMarkup, commandOf, createCode, errorLabel, scanEpisodes } from './core.mjs'
 
 const token = process.env.TELEGRAM_BOT_TOKEN
 const connectionString = process.env.DATABASE_URL
@@ -42,7 +42,7 @@ async function handle(message) {
   const command = commandOf(message)
   if (!command) return
   const chatId = message.chat.id
-  const send = text => telegram('sendMessage', { chat_id: chatId, text })
+  const send = text => telegram('sendMessage', { chat_id: chatId, text, ...channelMarkup(command) })
   const settings = `${siteUrl}/link`
   if (command === '/link') {
     // Reuse a live code: repeated commands do not invalidate the user's browser tab.

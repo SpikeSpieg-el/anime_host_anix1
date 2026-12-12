@@ -40,6 +40,8 @@ import { WatchPageGallery } from "@/components/watch/watch-page-gallery"
 import { CoverModal } from "@/components/watch/cover-modal"
 import { FloatingNav } from "@/components/layout/floating-nav"
 import { AuthPromptBanner } from "@/components/watch/auth-prompt-banner"
+import { TelegramInvite } from "./telegram-invite"
+import { nearEpisodeEnd } from "@/lib/telegram-watch"
 import { BoostyBanner } from "@/components/watch/boosty-banner"
 import {
   PendingSubscribeOnMount,
@@ -119,17 +121,10 @@ function buildNotchedCardPath(
 }
 
 export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps) {
-  const availableEpisodes = useMemo(() => {
-    if (anime.episodesCurrent && anime.episodesCurrent > 0) {
-      return anime.episodesCurrent
-    }
-    if (anime.episodesTotal && anime.episodesTotal > 0) {
-      return anime.episodesTotal
-    }
-    return 1
-  }, [anime.episodesCurrent, anime.episodesTotal])
-
-  const totalPlannedEpisodes = anime.episodesTotal || availableEpisodes
+  // Номер для плеера начинается с 1, но подписка до премьеры начинается с 0.
+  const airedEpisodes = anime.episodesCurrent || (anime.status === "Completed" ? anime.episodesTotal : 0) || 0
+  const availableEpisodes = Math.max(1, airedEpisodes)
+  const totalPlannedEpisodes = anime.episodesTotal || airedEpisodes
   const ageRating = getAgeRatingInfo(anime.shikimoriRating)
 
   const { user, profile } = useAuth()
@@ -141,6 +136,16 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
     return Math.min(Math.max(1, requested), availableEpisodes)
   })
 
+  const [waiting, setWaiting] = useState(false)
+  const [endingEpisode, setEndingEpisode] = useState<number | null>(null)
+  const [inviteClosed, setInviteClosed] = useState(false)
+  const invite = {
+    animeId: String(anime.shikimoriId || anime.id),
+    title: anime.title,
+    status: anime.status,
+    onClose: () => setInviteClosed(true),
+  }
+  const followUp = waiting ? "waiting" : endingEpisode === selectedEpisode ? "ending" : null
   const [isStarted, setIsStarted] = useState(false)
   const [selectedCountry, setSelectedCountry] = useState<string>("RU")
   const [isRegionDetected, setIsRegionDetected] = useState(false)
@@ -440,7 +445,10 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
     episode: number
     time?: string
     translation?: string
+    currentTime?: number
+    duration?: number
   }) => {
+    setEndingEpisode(nearEpisodeEnd(info) ? info.episode : null)
     setLastWatchedInfo(info)
     try {
       window.localStorage.setItem(`last-watched-${anime.id}`, JSON.stringify(info))
@@ -521,7 +529,7 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
             animeId={String(anime.shikimoriId || anime.id)}
             animeTitle={anime.title}
             poster={poster}
-            baselineEpisode={availableEpisodes}
+            baselineEpisode={airedEpisodes}
           />
         </div>
       </div>
@@ -678,8 +686,7 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
 
               <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg bg-background/70 dark:bg-white/[0.06] backdrop-blur-sm border border-border/80 text-xs sm:text-sm font-semibold text-foreground whitespace-nowrap">
                 <Layers className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                {availableEpisodes} / {totalPlannedEpisodes}{" "}
-                {getEpisodeText(totalPlannedEpisodes)}
+                {airedEpisodes} / {totalPlannedEpisodes || "?"} {getEpisodeText(totalPlannedEpisodes)}
               </span>
 
               <button
@@ -688,13 +695,18 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
                 className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/30 text-primary text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer"
               >
                 <PlayCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-primary/20 shrink-0" />
-                <span className="sm:hidden">Смотрю: {selectedEpisode}</span>
-                <span className="hidden sm:inline">
-                  Сейчас смотрю: {selectedEpisode}{" "}
-                  {getWatchingEpisodeText(selectedEpisode)}
-                </span>
+                {!airedEpisodes ? "К плееру" : (
+                  <>
+                    <span className="sm:hidden">Смотрю: {selectedEpisode}</span>
+                    <span className="hidden sm:inline">
+                      Сейчас смотрю: {selectedEpisode} {getWatchingEpisodeText(selectedEpisode)}
+                    </span>
+                  </>
+                )}
               </button>
             </div>
+
+            <TelegramInvite key={invite.animeId} {...invite} placement="header" />
 
             {/* Genres */}
             {anime.genres && anime.genres.length > 0 && (
@@ -731,7 +743,7 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
         animeId={String(anime.shikimoriId || anime.id)}
         animeTitle={anime.title}
         poster={poster}
-        baselineEpisode={availableEpisodes}
+        baselineEpisode={airedEpisodes}
       />
 
       {/* Player Section */}
@@ -774,6 +786,7 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
               title={anime.title}
               poster={poster}
               episode={selectedEpisode}
+              airedEpisodes={airedEpisodes}
               maxEpisode={availableEpisodes}
               animeId={anime.id}
               onStart={() => {
@@ -788,13 +801,18 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
               onCountryChange={handleCountryChange}
               onRegionDetected={handleRegionDetected}
               onEpisodeChange={handleEpisodeChangeFromPlayer}
+              onWaitingChange={setWaiting}
               onProgressUpdate={handleProgressUpdate}
             />
           )}
         </div>
       </div>
 
-      <BoostyBanner />
+      {followUp && !inviteClosed ? (
+        <TelegramInvite key={`${invite.animeId}_${followUp}`} {...invite} placement={followUp} />
+      ) : (
+        <BoostyBanner />
+      )}
 
       {showStarterHook && !user && (
         <AuthPromptBanner
@@ -831,7 +849,7 @@ export function WatchPageClient({ anime, initialEpisode }: WatchPageClientProps)
             Список серий
           </h2>
           <div className="text-xs font-medium px-3 py-1.5 rounded-full bg-muted text-muted-foreground">
-            {totalPlannedEpisodes > availableEpisodes ? (
+            {!airedEpisodes ? "Нет данных о вышедших сериях" : totalPlannedEpisodes > availableEpisodes ? (
               <>
                 Вышло: <span className="text-foreground">{availableEpisodes}</span> из{" "}
                 <span className="text-foreground">{totalPlannedEpisodes}</span>
