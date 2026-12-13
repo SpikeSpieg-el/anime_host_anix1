@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { commandOf, createCode, errorLabel, shouldNotify, scanEpisodes } from './core.mjs'
+import { commandOf, createCode, errorLabel, eventCommandOf, shouldNotify, scanEpisodes } from './core.mjs'
 
 test('codes match the existing website API', () => {
   for (let i = 0; i < 100; i++) assert.match(createCode(), /^[A-HJ-NP-Z2-9]{8}$/)
@@ -10,6 +10,14 @@ test('only private user commands are accepted', () => {
   assert.equal(commandOf({ chat: { type: 'private' }, from: { is_bot: true }, text: '/link' }), null)
   assert.equal(commandOf({ chat: { type: 'private' }, text: '/sync@WeebxBot' }), '/sync')
   assert.equal(commandOf(undefined), null)
+})
+test('usage events keep only the command name or a category marker', () => {
+  assert.equal(eventCommandOf({ chat: { type: 'group' }, text: '/link' }), null)
+  assert.equal(eventCommandOf({ chat: { type: 'private' }, from: { is_bot: true }, text: '/link' }), null)
+  assert.equal(eventCommandOf(undefined), null)
+  assert.equal(eventCommandOf({ chat: { type: 'private' }, text: '/sync@WeebxBot extra' }), '/sync')
+  assert.equal(eventCommandOf({ chat: { type: 'private' }, text: 'привет' }), 'message')
+  assert.equal(eventCommandOf({ chat: { type: 'private' }, sticker: {} }), 'media')
 })
 test('baseline, Telegram cursor and explicit episode preference are respected', () => {
   const s = { baseline_episode: 5, notify_new_episodes: true, last_notified_episode: 99 }

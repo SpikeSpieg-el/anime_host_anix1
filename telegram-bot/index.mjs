@@ -1,7 +1,7 @@
 import pg from 'pg'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { commandOf, createCode, errorLabel, scanEpisodes } from './core.mjs'
+import { commandOf, createCode, errorLabel, eventCommandOf, scanEpisodes } from './core.mjs'
 
 const token = process.env.TELEGRAM_BOT_TOKEN
 const connectionString = process.env.DATABASE_URL
@@ -65,6 +65,18 @@ async function handle(message) {
   return send(`Weebx · бот 0.1\n/link — привязать аккаунт через сайт\n/sync — проверить связь и подписки\nНовые серии проверяются автоматически. Подписки редактируются на страницах тайтлов, настройки Telegram — ${settings}`)
 }
 
+// Статистика использования для админки: одна строка на каждое личное
+// сообщение (команда, текст или медиа). user_id подставляется сабквери из
+// telegram_links — событие пишется и до привязки аккаунта. Тексты сообщений
+// не хранятся, см. миграцию 20261213000000_telegram_bot_activity.sql.
+async function recordEvent(message) {
+  const command = eventCommandOf(message)
+  if (!command) return
+  await db.query(`INSERT INTO telegram_bot_events (telegram_id, user_id, command)
+    VALUES ($1, (SELECT user_id FROM telegram_links WHERE telegram_id = $1), $2)`,
+    [message.from.id, command])
+}
+
 async function fetchEpisodes(id) {
   await sleep(1100) // Shikimori: <= 1 request/second, cache per title within each scan.
   const response = await fetch(`https://shikimori.one/api/animes/${id}`, {
@@ -108,6 +120,7 @@ async function main() {
   await db.query('SELECT telegram_id FROM telegram_links LIMIT 0')
   await db.query('SELECT code FROM telegram_link_codes LIMIT 0')
   await db.query('SELECT anime_id FROM title_subscriptions LIMIT 0')
+  await db.query('SELECT telegram_id FROM telegram_bot_events LIMIT 0')
   startupStage = 'Telegram setMyCommands'
   await telegram('setMyCommands', { commands: [
     { command: 'start', description: 'Помощь' },
@@ -131,6 +144,7 @@ async function main() {
       if (stopping) break
       try {
         await db.query('SELECT cleanup_telegram_link_codes()')
+        await db.query('SELECT cleanup_telegram_bot_events()')
       } catch (error) {
         if (!stopping) console.error(`[telegram] Link code cleanup failed (${errorLabel(error)})`)
       }
@@ -139,6 +153,10 @@ async function main() {
     try {
       const updates = await telegram('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] })
       for (const update of updates) {
+        // Статистика использования пишется отдельно от ответа на команду:
+        // сбой записи не должен лишать пользователя ответа бота.
+        try { await recordEvent(update.message) }
+        catch (error) { console.error(`[telegram] Usage event logging failed (${errorLabel(error)})`) }
         try { await handle(update.message) }
         catch { console.error('[telegram] Command failed; user can retry') }
         offset = update.update_id + 1

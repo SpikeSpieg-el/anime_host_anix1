@@ -10,6 +10,18 @@ export function commandOf(message) {
   return (message.text || '').trim().split(/\s/)[0].split('@')[0].toLowerCase()
 }
 
+// Метка события использования для статистики админки (telegram_bot_events).
+// Хранится только имя команды или категорийная метка — текст сообщений не
+// сохраняется. Возвращает null для групп и ботов: те же фильтры, что у
+// commandOf, чтобы статистика считала только людей в личных чатах.
+export function eventCommandOf(message) {
+  if (message?.chat?.type !== 'private' || message.from?.is_bot) return null
+  const text = (message.text || '').trim()
+  if (!text) return 'media'
+  const first = text.split(/\s/)[0].split('@')[0].toLowerCase()
+  return first.startsWith('/') ? first : 'message'
+}
+
 export function shouldNotify(subscription, aired, cursor) {
   return subscription.notify_new_episodes === true && Number.isInteger(aired) &&
     aired > Math.max(0, Number(subscription.baseline_episode) || 0, Number(cursor) || 0)

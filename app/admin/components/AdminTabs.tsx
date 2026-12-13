@@ -10,6 +10,7 @@ interface AdminTabsProps {
 
 const TABS: { id: AdminTab; label: string }[] = [
   { id: "users", label: "Пользователи" },
+  { id: "telegram", label: "Telegram" },
   { id: "pvp", label: "PvP" },
   { id: "ai_battle", label: "AI Battle" },
   { id: "battle_logs", label: "Battle Logs" },
@@ -26,7 +27,7 @@ const TABS: { id: AdminTab; label: string }[] = [
 export function AdminTabs({ activeTab, onTabChange }: AdminTabsProps) {
   const tabRefs = useRef<Partial<Record<AdminTab, HTMLButtonElement | null>>>({})
 
-  // На 360px в ленте видно ~4 вкладки из 12. Раньше при переключении
+  // На 360px в ленте видно ~4 вкладки из 13. Раньше при переключении
   // лента оставалась на месте, и активная вкладка уезжала за край — не
   // было видно, какая вкладка открыта. Подкручиваем её в центр.
   useEffect(() => {
