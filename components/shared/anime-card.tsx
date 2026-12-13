@@ -6,7 +6,9 @@ import { Bookmark, Star } from "lucide-react"
 import { Anime } from "@/lib/shikimori"
 import { Button } from "@/components/ui/button"
 import { useBookmarks } from "@/components/providers/bookmarks-provider"
-import { useState } from "react"
+import { useCoverOptional } from "@/components/providers/cover-provider"
+import { isPlaceholderPoster } from "@/lib/poster-url"
+import { useEffect, useRef, useState } from "react"
 import { cn } from "@/lib/utils"
 import { getWatchPath } from "@/lib/seo/watch-url"
 
@@ -67,8 +69,86 @@ export function AnimeCard({ anime, className, variant = 'default', showUpdateBad
   const saved = isSaved(anime.id)
   const [imageError, setImageError] = useState(false)
   const [imageLoading, setImageLoading] = useState(true)
-  
-  const posterSrc = imageError ? generateFallbackPoster(anime.title) : anime.poster
+
+  // Восстановление обложки-заглушки: в «Сохранённом» постеры — снимок
+  // anime_data из БД, и туда могла попасть data:-заглушка (закладка с
+  // /watch до того, как CoverProvider успел подобрать настоящую). Такая
+  // картинка валидна и onError не вызовет — её надо распознавать по виду
+  // URL (isPlaceholderPoster) и один раз догиружать через /api/posters,
+  // как это делает страница просмотра.
+  const cover = useCoverOptional()
+  const [recovered, setRecovered] = useState<{ key: string; url: string } | null>(null)
+  const recoveryKeyRef = useRef<string | null>(null)
+  const posterKey = `${anime.id}:${anime.poster || ""}`
+
+  useEffect(() => {
+    if (!cover || recoveryKeyRef.current === posterKey) return
+    if (!isPlaceholderPoster(anime.poster)) return
+    recoveryKeyRef.current = posterKey
+    let cancelled = false
+    cover
+      .getPoster(
+        String(anime.shikimoriId || anime.id),
+        "",
+        anime.originalTitle || anime.title || "",
+        anime.title || "",
+        false,
+        true,
+      )
+      .then((p) => {
+        if (!cancelled && p && !isPlaceholderPoster(p)) {
+          setRecovered({ key: posterKey, url: p })
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+    // cover пересоздаётся при каждом изменении кэша провайдера; от повторов
+    // страхует recoveryKeyRef, а не deps — названия берём из posterKey/anime
+    // на момент первого рендера с этим ключом.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cover, posterKey])
+
+  const effectivePoster =
+    recovered && recovered.key === posterKey ? recovered.url : anime.poster
+  const posterSrc =
+    imageError || isPlaceholderPoster(effectivePoster)
+      ? generateFallbackPoster(anime.title)
+      : effectivePoster
+
+  // Битая/просроченная ссылка (например, истёкший SigV4 у Kitsu в снимке
+  // закладки): один раз забываем её в кэше CoverProvider и подбираем заново,
+  // а не показываем заглушку до перезагрузки. recoveryKeyRef не даст циклов.
+  const handleImageError = () => {
+    setImageLoading(false)
+    if (cover && recoveryKeyRef.current !== posterKey && !isPlaceholderPoster(effectivePoster)) {
+      recoveryKeyRef.current = posterKey
+      const animeId = String(anime.shikimoriId || anime.id)
+      cover.forgetPoster(animeId)
+      cover
+        .getPoster(
+          animeId,
+          "",
+          anime.originalTitle || anime.title || "",
+          anime.title || "",
+          false,
+          true,
+        )
+        .then((p) => {
+          if (p && !isPlaceholderPoster(p)) {
+            setRecovered({ key: posterKey, url: p })
+            setImageError(false)
+            setImageLoading(true)
+          } else {
+            setImageError(true)
+          }
+        })
+        .catch(() => setImageError(true))
+      return
+    }
+    setImageError(true)
+  }
   const isCompact = variant === 'compact'
   const isTable = variant === 'table'
 
@@ -93,10 +173,7 @@ export function AnimeCard({ anime, className, variant = 'default', showUpdateBad
               placeholder="blur"
               blurDataURL="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWxsPSIjMjIyIi8+PC9zdmc+"
               onLoad={() => setImageLoading(false)}
-              onError={() => {
-                setImageError(true)
-                setImageLoading(false)
-              }}
+              onError={handleImageError}
               unoptimized={imageError || posterSrc.startsWith('data:image')}
             />
 
@@ -201,10 +278,7 @@ const episodeCount = anime.episodesCurrent
           placeholder="blur"
           blurDataURL="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWxsPSIjMjIyIi8+PC9zdmc+"
           onLoad={() => setImageLoading(false)}
-          onError={() => {
-            setImageError(true)
-            setImageLoading(false)
-          }}
+          onError={handleImageError}
           unoptimized={imageError || posterSrc.startsWith('data:image')}
         />
 
