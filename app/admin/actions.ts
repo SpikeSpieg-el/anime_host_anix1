@@ -10,6 +10,7 @@ import { ADMIN_AUTH_COOKIE, ADMIN_SESSION_TTL_SECONDS, constantTimeStringEqual, 
 import { rateLimiters } from "@/lib/rate-limit"
 import { sanitizeNewsHtml } from "@/lib/news/sanitize-html"
 import { isValidIp, normalizeBlockTarget, subnetForIp } from "@/lib/ip-block"
+import { shikimoriFetch } from "@/lib/shikimori/client"
 import {
   TELEGRAM_STATS_EVENT_LIMIT,
   TELEGRAM_STATS_EVENT_PAGE,
@@ -1299,8 +1300,8 @@ export async function searchCharactersForBanner(animeIds: number[], query?: stri
   for (const animeId of animeIds) {
     try {
       const [animeRes, rolesRes] = await Promise.all([
-        fetch(`https://shikimori.one/api/animes/${animeId}`),
-        fetch(`https://shikimori.one/api/animes/${animeId}/roles`),
+        shikimoriFetch(`https://shikimori.one/api/animes/${animeId}`),
+        shikimoriFetch(`https://shikimori.one/api/animes/${animeId}/roles`),
       ])
 
       if (!animeRes.ok || !rolesRes.ok) continue

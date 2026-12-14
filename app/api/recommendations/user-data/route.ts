@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
+import { shikimoriFetch } from '@/lib/shikimori/client'
 
 // Порог «свежего» аниме — скользящее окно от текущего года, а не жёсткое
 // число. При константе 2023 окно каждый год всё сильнее смещалось в прошлое
@@ -62,7 +63,7 @@ export async function GET(request: NextRequest) {
         (historyData || []).map(async (item: any) => {
           try {
             // Получаем детальную информацию об аниме из Shikimori
-            const response = await fetch(`https://shikimori.one/api/animes/${item.anime_id}`)
+            const response = await shikimoriFetch(`https://shikimori.one/api/animes/${item.anime_id}`)
             if (response.ok) {
               const animeDetails = await response.json()
               const year = parseInt(animeDetails.aired_on?.split('-')[0] || animeDetails.released_on?.split('-')[0] || '0')
@@ -118,7 +119,7 @@ export async function GET(request: NextRequest) {
           const anime = item.anime_data
           try {
             // Получаем детальную информацию из Shikimori
-            const response = await fetch(`https://shikimori.one/api/animes/${anime.id}`)
+            const response = await shikimoriFetch(`https://shikimori.one/api/animes/${anime.id}`)
             if (response.ok) {
               const animeDetails = await response.json()
               const year = parseInt(animeDetails.aired_on?.split('-')[0] || animeDetails.released_on?.split('-')[0] || '0')

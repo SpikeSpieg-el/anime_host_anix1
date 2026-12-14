@@ -2,6 +2,7 @@
 
 import { getPackById, searchPacksByTitle, searchAnimeByTitle, createCustomPack, type AnimePack, type CustomAnimePack } from "@/lib/gacha-packs"
 import { fetchHighQualityArt } from "./art-sources"
+import { shikimoriFetch } from "@/lib/shikimori/client"
 
 const RARITY_ORDER =[
   "trash", "common", "uncommon", "rare", "super_rare", "epic",
@@ -156,7 +157,7 @@ async function processCharacterData(
 ): Promise<GachaResult | null> {
   const score = parseFloat(anime.score || "0");
 
-  const rolesRes = await fetch(`https://shikimori.one/api/animes/${anime.id}/roles`);
+  const rolesRes = await shikimoriFetch(`https://shikimori.one/api/animes/${anime.id}/roles`);
   if (!rolesRes.ok) return null;
   const rolesData = await rolesRes.json();
 
@@ -283,7 +284,7 @@ export async function rollAnimeCharacter(
   badLuckStreak: number = 0
 ): Promise<GachaResult | null> {
   try {
-    const shikiRes = await fetch("https://shikimori.one/api/animes?limit=30&order=random&kind=tv", { cache: "no-store" });
+    const shikiRes = await shikimoriFetch("https://shikimori.one/api/animes?limit=30&order=random&kind=tv", { cache: "no-store" });
     const data = await shikiRes.json();
 
     for (const anime of data) {
@@ -314,7 +315,7 @@ export async function rollFromAnimePack(
       const isGuaranteedRoll = !!pack.guaranteedRarity && Math.random() < 0.10;
 
       for (const id of shuffledIds) {
-        const res = await fetch(`https://shikimori.one/api/animes/${id}`);
+        const res = await shikimoriFetch(`https://shikimori.one/api/animes/${id}`);
         if (!res.ok) continue;
         const anime = await res.json();
 
@@ -593,7 +594,7 @@ export async function checkPackAvailability(
 
     for (const animeId of pack.animeIds) {
       try {
-        const res = await fetch(`https://shikimori.one/api/animes/${animeId}/roles`);
+        const res = await shikimoriFetch(`https://shikimori.one/api/animes/${animeId}/roles`);
         if (res.ok) {
           const roles = await res.json();
           const validCharacters = roles.filter((r: any) => 

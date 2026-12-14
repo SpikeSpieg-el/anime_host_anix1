@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
+import { shikimoriFetch } from '@/lib/shikimori/client'
 
 const rawBaseUrl = process.env.AI_API_BASE_URL || 'http://127.0.0.1:1239/v1'
 const API_BASE_URL = rawBaseUrl.replace(/\/+$/, '')
@@ -40,11 +41,6 @@ async function getAvailableModel(): Promise<string> {
 
 // 🌐 ПОИСК В SHIKIMORI НА СЕРВЕРЕ (БЕЗ CORS ОГРАНИЧЕНИЙ)
 async function searchShikimoriServer(title: string, originalTitle?: string): Promise<any | null> {
-  const headers = {
-    'User-Agent': 'Anix-Anime-Advisor/1.0 (Next.js Server)',
-    'Accept': 'application/json'
-  }
-
   const triedQueries = new Set<string>()
 
   const tryQuery = async (query: string) => {
@@ -55,7 +51,7 @@ async function searchShikimoriServer(title: string, originalTitle?: string): Pro
     try {
       console.log(`[Shikimori Server Search] Поиск в базе: "${q}"`)
       const url = `https://shikimori.one/api/animes?search=${encodeURIComponent(q)}&limit=5`
-      const res = await fetch(url, { headers })
+      const res = await shikimoriFetch(url)
       if (!res.ok) return null
       const items = await res.json()
       if (Array.isArray(items) && items.length > 0) {
