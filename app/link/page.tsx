@@ -29,6 +29,8 @@ const ERROR_TEXTS: Record<string, string> = {
   "Failed to verify code": "Не удалось проверить код. Попробуйте снова.",
   "Failed to link account": "Не удалось привязать аккаунт. Попробуйте через минуту.",
   Unauthorized: "Сессия истекла. Пожалуйста, войдите в аккаунт заново.",
+  "Telegram is not linked": "Telegram уже не привязан к аккаунту. Привяжите его заново командой /link в боте.",
+  "Server misconfigured": "Сервер не готов к привязке Telegram. Сообщите администратору.",
 }
 
 function describeError(error: unknown): string {

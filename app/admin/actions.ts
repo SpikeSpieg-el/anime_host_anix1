@@ -1958,7 +1958,7 @@ export type {
   TelegramLinkRow,
 } from "@/lib/telegram-stats"
 
-export async function getTelegramBotStats(): Promise<TelegramBotStats> {
+async function buildTelegramBotStats(): Promise<TelegramBotStats> {
   const supabase = await getAdminSupabase()
   const generatedAt = new Date().toISOString()
   const empty: TelegramBotStats = {
@@ -2073,4 +2073,33 @@ export async function getTelegramBotStats(): Promise<TelegramBotStats> {
     topUsers: toTelegramTopUsers(summary.users, linkByTelegram, siteUsernames),
     recentEvents: toTelegramRecentEvents(events, linkByTelegram, TELEGRAM_STATS_RECENT_EVENTS),
   }
+}
+
+/**
+ * Кэш ответа вкладки «Telegram» на минуту.
+ *
+ * Один расчёт — это до ~16 запросов к Supabase (11 страниц событий, 4 точных
+ * счётчика, привязки, профили). Вкладка запрашивает статистику на каждом
+ * монтировании, поэтому переключение вкладок админки туда-обратно каждый раз
+ * читало всё заново. Данные здесь не критичны к секундам: минута устаревания
+ * незаметна, а кнопка «Обновить» кэш обходит.
+ *
+ * Кэш живёт в памяти процесса и общий для всех администраторов: ответ не
+ * содержит ничего, что зависит от того, кто смотрит (только агрегаты по боту).
+ * `generatedAt` остаётся временем реального расчёта, а не временем чтения.
+ */
+const TELEGRAM_STATS_CACHE_MS = 60_000
+let telegramStatsCache: { value: TelegramBotStats; expiresAt: number } | null = null
+
+export async function getTelegramBotStats(options?: { force?: boolean }): Promise<TelegramBotStats> {
+  // Аргумент приходит с клиента, поэтому проверяем строго на `true`:
+  // любое другое значение (объект, строка, event) кэш не обходит.
+  const force = options?.force === true
+  if (!force && telegramStatsCache && telegramStatsCache.expiresAt > Date.now()) {
+    return telegramStatsCache.value
+  }
+
+  const stats = await buildTelegramBotStats()
+  telegramStatsCache = { value: stats, expiresAt: Date.now() + TELEGRAM_STATS_CACHE_MS }
+  return stats
 }

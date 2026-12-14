@@ -154,6 +154,16 @@ test('first scan seeds silently, then a new episode is sent once per subscriber'
   assert.equal((await scanEpisodes(f.args)).sent, 0)
 })
 
+test('остановка (SIGTERM) прекращает скан, не досматривая все тайтлы', async () => {
+  const f = fixture({ animeIds: ['123', '456', '789'] })
+  // Флаг взводится после первой отправки: скан должен выйти до второго
+  // запроса к Shikimori, а не обходить всю библиотеку по 1.1 с на тайтл.
+  f.args.shouldStop = () => f.messages.length > 0
+  const stats = await scanEpisodes(f.args)
+  assert.deepEqual(f.fetches, ['123'])
+  assert.equal(stats.sent, 1)
+})
+
 test('a scan with no eligible subscriptions returns a zero summary', async () => {
   const f = fixture({ animeIds: [] })
   const stats = await scanEpisodes(f.args)

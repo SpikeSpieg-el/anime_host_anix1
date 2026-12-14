@@ -46,7 +46,10 @@ const SAVE_CURSOR = `INSERT INTO telegram_episode_cursors (subscription_id, link
   VALUES ($1, $2, $3) ON CONFLICT (subscription_id, link_id)
   DO UPDATE SET episode = GREATEST(telegram_episode_cursors.episode, EXCLUDED.episode)`
 
-export async function scanEpisodes({ db, telegram, fetchEpisodes, siteUrl }) {
+// `shouldStop` — необязательный колбэк остановки (SIGTERM). Скан идёт фоном и
+// не должен держать процесс живым: между тайтлами он проверяет флаг и выходит,
+// а не досматривает всю библиотеку по 1.1 с на тайтл.
+export async function scanEpisodes({ db, telegram, fetchEpisodes, siteUrl, shouldStop }) {
   const { rows } = await db.query(`
     SELECT s.*, l.id AS link_id, l.chat_id, c.episode AS telegram_episode
     FROM title_subscriptions s
@@ -62,6 +65,7 @@ export async function scanEpisodes({ db, telegram, fetchEpisodes, siteUrl }) {
   const stats = { subscriptions: rows.length, titles: byAnime.size, checked: 0, seeded: 0, sent: 0,
     invalidIds: 0, sourceErrors: 0, sendErrors: 0, dbErrors: 0 }
   for (const [animeId, subscriptions] of byAnime) {
+    if (shouldStop?.()) break
     if (!/^\d+$/.test(animeId)) { stats.invalidIds++; continue }
     let aired
     try {
@@ -78,6 +82,7 @@ export async function scanEpisodes({ db, telegram, fetchEpisodes, siteUrl }) {
     }
     stats.checked++
     for (const subscription of subscriptions) {
+      if (shouldStop?.()) break
       let stage = 'initialize cursor'
       try {
         const cursorParams = [subscription.id, subscription.link_id, aired]
