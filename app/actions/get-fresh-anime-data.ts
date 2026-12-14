@@ -1,6 +1,6 @@
 "use server"
 import { upgradeShikimoriUrl } from "@/lib/shikimori/utils"
-import { toActiveShikimoriOrigin } from "@/lib/shikimori/mirror"
+import { shikimoriFetch } from "@/lib/shikimori/client"
 
 interface AnimeUpdateData {
   id: string
@@ -32,10 +32,9 @@ export async function getFreshAnimeData(ids: string[]): Promise<AnimeUpdateData[
     for (const batch of batches) {
       const idsParam = batch.join(",")
 
-      const response = await fetch(toActiveShikimoriOrigin(`https://shikimori.one/api/animes?ids=${idsParam}&limit=50`), {
-        headers: {
-          "User-Agent": "Weebx/1.0",
-        },
+      // shikimoriFetch сам подставляет живое зеркало, браузерный User-Agent и
+      // сообщает о сбое — вручную звать toActiveShikimoriOrigin больше не нужно.
+      const response = await shikimoriFetch(`https://shikimori.one/api/animes?ids=${idsParam}&limit=50`, {
         next: { revalidate: 600 }, // Кешируем на 10 минут, чтобы не спамить API
       })
 

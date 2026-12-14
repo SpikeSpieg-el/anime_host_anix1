@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { fetchHighQualityArt } from '@/app/gacha/art-sources'
+import { shikimoriFetch } from '@/lib/shikimori/client'
 
 // Функция для получения данных персонажа из Shikimori (включая English имя)
 async function getCharacterData(characterId: number): Promise<{
@@ -9,7 +10,7 @@ async function getCharacterData(characterId: number): Promise<{
   animeName?: string
 } | null> {
   try {
-    const response = await fetch(`https://shikimori.one/api/characters/${characterId}`)
+    const response = await shikimoriFetch(`https://shikimori.one/api/characters/${characterId}`)
     if (!response.ok) return null
     const data = await response.json()
     

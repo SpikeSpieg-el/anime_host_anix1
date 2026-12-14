@@ -4,6 +4,7 @@ import { toBool, toInt } from "@/lib/subscription-list"
 import { upgradeShikimoriUrl } from "@/lib/shikimori/utils"
 import { getAnimeTranslationsResult } from "@/lib/kodik"
 import { dubEpisodeToWait } from "@/lib/translation-alerts"
+import { shikimoriFetch } from "@/lib/shikimori/client"
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -134,13 +135,9 @@ async function fetchMissingMeta(ids: string[]): Promise<Map<string, MissingMeta>
   for (let start = 0; start < parsed.length; start += CHUNK) {
     const chunk = parsed.slice(start, start + CHUNK)
     try {
-      const response = await fetch(
+      const response = await shikimoriFetch(
         `https://shikimori.one/api/animes?ids=${chunk.join(",")}&limit=${chunk.length}`,
-        {
-          headers: { "User-Agent": "Weebx/1.0" },
-          next: { revalidate: 3600 },
-          signal: AbortSignal.timeout(8000),
-        },
+        { next: { revalidate: 3600 } },
       )
       if (!response.ok) continue
 
@@ -194,13 +191,9 @@ async function fetchMissingMeta(ids: string[]): Promise<Map<string, MissingMeta>
  */
 async function fetchAiredEpisodes(animeId: string): Promise<number | null> {
   try {
-    const response = await fetch(
+    const response = await shikimoriFetch(
       `https://shikimori.one/api/animes/${encodeURIComponent(animeId)}`,
-      {
-        headers: { "User-Agent": "Weebx/1.0" },
-        next: { revalidate: 3600 },
-        signal: AbortSignal.timeout(8000),
-      },
+      { next: { revalidate: 3600 } },
     )
     if (!response.ok) return null
     const data = await response.json()
@@ -215,13 +208,9 @@ async function fetchAiredEpisodes(animeId: string): Promise<number | null> {
 /** Сколько серий выйдет всего; null, если неизвестно или тайтл ещё считается. */
 async function fetchEpisodesTotal(animeId: string): Promise<number | null> {
   try {
-    const response = await fetch(
+    const response = await shikimoriFetch(
       `https://shikimori.one/api/animes/${encodeURIComponent(animeId)}`,
-      {
-        headers: { "User-Agent": "Weebx/1.0" },
-        next: { revalidate: 3600 },
-        signal: AbortSignal.timeout(8000),
-      },
+      { next: { revalidate: 3600 } },
     )
     if (!response.ok) return null
     const data = await response.json()

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { shikimoriFetch } from '@/lib/shikimori/client'
 
 export async function GET(request: Request) {
   try {
@@ -22,13 +23,13 @@ export async function GET(request: Request) {
 
     // Один batch-запрос вместо N отдельных запросов. Помимо названия и постера
     // отдаём минимальные данные для профиля зрителя: жанры и студии.
-    const response = await fetch(
+    // shikimoriFetch подменяет origin на живое зеркало и сообщает о сбое, чтобы
+    // зеркало переключилось. Прямой fetch к shikimori.one, когда .one лежит
+    // (14.12.2026), молча отдавал { anime: [] }: постеры и данные истории
+    // просто пропадали на страницах, которые этот роут используют.
+    const response = await shikimoriFetch(
       `https://shikimori.one/api/animes?ids=${ids.join(',')}&limit=${ids.length}`,
-      {
-        headers: { 'User-Agent': 'Weebx/1.0' },
-        next: { revalidate: 3600 },
-        signal: AbortSignal.timeout(8000),
-      },
+      { next: { revalidate: 3600 } },
     )
 
     if (!response.ok) {
