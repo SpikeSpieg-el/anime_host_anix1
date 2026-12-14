@@ -13,7 +13,8 @@ import {
   UserPlus,
   Users,
 } from "lucide-react"
-import { getTelegramBotStats, type TelegramBotStats } from "../actions"
+import { getTelegramBotStats } from "../actions"
+import type { TelegramBotStats } from "@/lib/telegram-stats"
 
 function formatDateTime(iso: string): string {
   try {
@@ -188,6 +189,13 @@ export function TelegramTab() {
           {s.events24h.toLocaleString("ru-RU")}, за 7 дней: {s.events7d.toLocaleString("ru-RU")}, за 30 дней:{" "}
           {s.events30d.toLocaleString("ru-RU")}.
         </p>
+        {stats.eventsWindowTruncated && (
+          <p className="text-xs text-amber-600 dark:text-amber-500">
+            За 30 дней событий больше, чем помещается в одну выборку. «Активны за 30 дней», breakdown и топ
+            построены по последним {s.events30d.toLocaleString("ru-RU")} событиям, поэтому это нижняя оценка.
+            Счётчик «Событий всего» точный.
+          </p>
+        )}
       </Section>
 
       {stats.commandBreakdown.length > 0 && (
@@ -214,7 +222,7 @@ export function TelegramTab() {
         </Section>
       )}
 
-      <Section title="Самые активные пользователи" icon={<BarChart3 size={18} className="text-primary shrink-0" />}>
+      <Section title="Самые активные пользователи (30 дней)" icon={<BarChart3 size={18} className="text-primary shrink-0" />}>
         {stats.topUsers.length === 0 ? (
           <p className="text-sm text-muted-foreground">Пока нет событий за последние 30 дней.</p>
         ) : (

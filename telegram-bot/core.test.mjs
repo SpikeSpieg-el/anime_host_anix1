@@ -18,6 +18,10 @@ test('usage events keep only the command name or a category marker', () => {
   assert.equal(eventCommandOf({ chat: { type: 'private' }, text: '/sync@WeebxBot extra' }), '/sync')
   assert.equal(eventCommandOf({ chat: { type: 'private' }, text: 'привет' }), 'message')
   assert.equal(eventCommandOf({ chat: { type: 'private' }, sticker: {} }), 'media')
+  // VARCHAR(64): слишком длинная «команда» не должна ронять INSERT (22001).
+  const long = eventCommandOf({ chat: { type: 'private' }, text: '/' + 'a'.repeat(200) })
+  assert.equal(long.length, 64)
+  assert.match(long, /^\/a+$/)
 })
 test('baseline, Telegram cursor and explicit episode preference are respected', () => {
   const s = { baseline_episode: 5, notify_new_episodes: true, last_notified_episode: 99 }

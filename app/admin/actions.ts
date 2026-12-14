@@ -10,6 +10,19 @@ import { ADMIN_AUTH_COOKIE, ADMIN_SESSION_TTL_SECONDS, constantTimeStringEqual, 
 import { rateLimiters } from "@/lib/rate-limit"
 import { sanitizeNewsHtml } from "@/lib/news/sanitize-html"
 import { isValidIp, normalizeBlockTarget, subnetForIp } from "@/lib/ip-block"
+import {
+  TELEGRAM_STATS_EVENT_LIMIT,
+  TELEGRAM_STATS_EVENT_PAGE,
+  TELEGRAM_STATS_LINK_LIMIT,
+  TELEGRAM_STATS_RECENT_EVENTS,
+  TELEGRAM_STATS_WINDOW_DAYS,
+  summarizeTelegramEvents,
+  toTelegramRecentEvents,
+  toTelegramTopUsers,
+  type TelegramBotEventRow,
+  type TelegramBotStats,
+  type TelegramLinkRow,
+} from "@/lib/telegram-stats"
 
 export async function adminLogin(formData: FormData) {
   const fieldValue = (name: string) => {
@@ -1904,70 +1917,54 @@ export async function deleteEditorialReview(animeId: string) {
 // Ответ на вопрос «сколько людей использует Telegram-бота». События пишет
 // сам бот (см. telegram-bot/index.mjs, миграция
 // 20261213000000_telegram_bot_activity.sql): одна строка на каждое личное
-// сообщение. Здесь — только чтение через service-ключ.
+// сообщение. Здесь — только чтение через service-ключ, агрегация окон и
+// топа — в чистых функциях lib/telegram-stats.ts (там же тесты).
 //
-// Ограничения выборки осознанные: события за 30 дней (лимит 10 000) — этого
-// хватает для «активные за неделю/месяц» и топа пользователей; счётчики
-// «всего» считаются отдельными head-запросами. Если событий за 30 дней
-// больше лимита, активные/команды будут недооценены, а «всего» — точны.
+// Пагинация обязательна: PostgREST/Supabase отдаёт не больше `db-max-rows`
+// строк за один запрос (по умолчанию 1000), поэтому `.limit(10 000)` в
+// одиночном запросе молча превращался в 1000 строк, а «активны за 30 дней»
+// и топ пользователей показывали обрезанные значения как точные. Теперь
+// выборка идёт страницами по 1000 строк через .range(), а если окно 30 дней
+// не влезло в лимит, в ответе поднимается eventsWindowTruncated — вкладка
+// честно говорит, что числа неполные.
 
-const TELEGRAM_STATS_EVENT_LIMIT = 10_000
-const TELEGRAM_STATS_TOP_USERS = 50
-const TELEGRAM_STATS_RECENT_EVENTS = 50
-
-export interface TelegramBotUserStat {
-  telegramId: string
-  telegramUsername: string | null
-  siteUsername: string | null
-  linked: boolean
-  notificationsEnabled: boolean
-  linkedAt: string | null
-  lastSeenAt: string | null
-  events7d: number
-  events30d: number
-}
-
-export interface TelegramBotRecentEvent {
-  telegramId: string
-  telegramUsername: string | null
-  command: string
-  createdAt: string
-}
-
-export interface TelegramBotStats {
-  available: boolean
-  generatedAt: string
-  summary: {
-    linkedTotal: number
-    notificationsEnabled: number
-    linked7d: number
-    linked30d: number
-    active24h: number
-    active7d: number
-    active30d: number
-    events24h: number
-    events7d: number
-    events30d: number
-    eventsTotal: number
+/** Читает выборку страницами по TELEGRAM_STATS_EVENT_PAGE, но не больше cap строк. */
+async function fetchTelegramPages<T>(
+  buildQuery: (from: number, to: number) => any,
+  cap: number,
+): Promise<T[]> {
+  const rows: T[] = []
+  while (rows.length < cap) {
+    const from = rows.length
+    const to = Math.min(from + TELEGRAM_STATS_EVENT_PAGE, cap) - 1
+    const { data, error } = await buildQuery(from, to)
+    if (error) throw error
+    const page = (data ?? []) as T[]
+    // Конец данных — именно ПУСТАЯ страница, а не «короче запрошенной»:
+    // `db-max-rows` может быть настроен ниже 1000, и тогда короткая страница
+    // означала бы «сервер урезал выдачу», а не «строк больше нет». Смещение
+    // следующего запроса берём по фактически прочитанным строкам (rows.length),
+    // поэтому урезанные сервером страницы не дают ни пропусков, ни наложений.
+    if (!page.length) break
+    rows.push(...page)
   }
-  commandBreakdown: { command: string; count: number }[]
-  topUsers: TelegramBotUserStat[]
-  recentEvents: TelegramBotRecentEvent[]
+  return rows
 }
 
-interface TelegramLinkRow {
-  telegram_id: number | string
-  user_id: string | null
-  telegram_username: string | null
-  notifications_enabled: boolean
-  linked_at: string | null
-}
+export type {
+  TelegramBotStats,
+  TelegramBotUserStat,
+  TelegramBotRecentEvent,
+  TelegramLinkRow,
+} from "@/lib/telegram-stats"
 
 export async function getTelegramBotStats(): Promise<TelegramBotStats> {
   const supabase = await getAdminSupabase()
+  const generatedAt = new Date().toISOString()
   const empty: TelegramBotStats = {
     available: false,
-    generatedAt: new Date().toISOString(),
+    eventsWindowTruncated: false,
+    generatedAt,
     summary: {
       linkedTotal: 0, notificationsEnabled: 0, linked7d: 0, linked30d: 0,
       active24h: 0, active7d: 0, active30d: 0,
@@ -1976,37 +1973,52 @@ export async function getTelegramBotStats(): Promise<TelegramBotStats> {
     commandBreakdown: [], topUsers: [], recentEvents: [],
   }
 
-  // Событийная таблица появляется миграцией 20261213000000. Пока она не
-  // применена, вкладка честно сообщает «нет данных», а не падает.
-  const eventsQuery = supabase
-    .from("telegram_bot_events")
-    .select("telegram_id, command, created_at")
-    .gte("created_at", new Date(Date.now() - 30 * 86_400_000).toISOString())
-    .order("created_at", { ascending: false })
-    .limit(TELEGRAM_STATS_EVENT_LIMIT)
-  const [eventsResult, eventsTotalResult, linksResult] = await Promise.all([
-    eventsQuery,
-    supabase.from("telegram_bot_events").select("id", { count: "exact", head: true }),
-    supabase
-      .from("telegram_links")
-      .select("telegram_id, user_id, telegram_username, notifications_enabled, linked_at")
-      .order("linked_at", { ascending: false, nullsFirst: false })
-      .limit(5_000),
-  ])
-  if (isMissingTableError(eventsResult.error) || isMissingTableError(eventsTotalResult.error)) {
-    return empty
-  }
-  if (eventsResult.error) throw eventsResult.error
-  if (eventsTotalResult.error) throw eventsTotalResult.error
-  if (linksResult.error) throw linksResult.error
-
   const now = Date.now()
   const dayMs = 86_400_000
-  const iso7d = new Date(now - 7 * dayMs).toISOString()
-  const iso30d = new Date(now - 30 * dayMs).toISOString()
+  const since30d = new Date(now - TELEGRAM_STATS_WINDOW_DAYS * dayMs).toISOString()
+
+  let events: TelegramBotEventRow[] = []
+  let eventsWindowTruncated = false
+  let eventsTotal = 0
+  try {
+    // +1 строка, чтобы отличить «ровно лимит» от «больше лимита».
+    const rows = await fetchTelegramPages<TelegramBotEventRow>(
+      (from, to) => supabase
+        .from("telegram_bot_events")
+        .select("telegram_id, command, created_at")
+        .gte("created_at", since30d)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to),
+      TELEGRAM_STATS_EVENT_LIMIT + 1,
+    )
+    eventsWindowTruncated = rows.length > TELEGRAM_STATS_EVENT_LIMIT
+    events = eventsWindowTruncated ? rows.slice(0, TELEGRAM_STATS_EVENT_LIMIT) : rows
+
+    // «Событий всего» — отдельный точный head-запрос, он не зависит от лимита.
+    const { count, error } = await supabase
+      .from("telegram_bot_events")
+      .select("id", { count: "exact", head: true })
+    if (error) throw error
+    eventsTotal = count ?? 0
+  } catch (error) {
+    // Событийная таблица появляется миграцией 20261213000000. Пока она не
+    // применена, вкладка честно сообщает «нет данных», а не падает.
+    if (isMissingTableError(error)) return empty
+    throw error
+  }
+
+  const links = await fetchTelegramPages<TelegramLinkRow>(
+    (from, to) => supabase
+      .from("telegram_links")
+      .select("telegram_id, user_id, telegram_username, notifications_enabled, linked_at")
+      .order("linked_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, to),
+    TELEGRAM_STATS_LINK_LIMIT,
+  )
 
   // Привязки: telegram_id → строка связи (для имён и флага уведомлений).
-  const links = (linksResult.data || []) as TelegramLinkRow[]
   const linkByTelegram = new Map<string, TelegramLinkRow>()
   for (const link of links) linkByTelegram.set(String(link.telegram_id), link)
 
@@ -2025,98 +2037,40 @@ export async function getTelegramBotStats(): Promise<TelegramBotStats> {
     }
   }
 
-  // События за 30 дней уже отсортированы по времени убыв.
-  const events = (eventsResult.data || []) as { telegram_id: number | string; command: string; created_at: string }[]
-  const active24h = new Set<string>()
-  const active7d = new Set<string>()
-  const active30d = new Set<string>()
-  const perUser = new Map<string, { events7d: number; events30d: number; lastSeenAt: string | null }>()
-  const commandCounts = new Map<string, number>()
-  let events24h = 0
-  let events7d = 0
-
-  for (const event of events) {
-    const telegramId = String(event.telegram_id)
-    const time = new Date(event.created_at).getTime()
-    active30d.add(telegramId)
-    if (time >= now - 7 * dayMs) {
-      active7d.add(telegramId)
-      events7d += 1
-    }
-    if (time >= now - dayMs) {
-      active24h.add(telegramId)
-      events24h += 1
-    }
-    commandCounts.set(event.command, (commandCounts.get(event.command) || 0) + 1)
-    const user = perUser.get(telegramId) || { events7d: 0, events30d: 0, lastSeenAt: null }
-    user.events30d += 1
-    if (time >= now - 7 * dayMs) user.events7d += 1
-    if (!user.lastSeenAt || event.created_at > user.lastSeenAt) user.lastSeenAt = event.created_at
-    perUser.set(telegramId, user)
-  }
+  const summary = summarizeTelegramEvents(events, now)
 
   // «Всего привязок/включённых уведомлений» и привязки за неделю/месяц —
   // отдельными точными счётчиками, а не по limit-ной выборке.
   const [linkedTotalResult, notificationsResult, linked7dResult, linked30dResult] = await Promise.all([
     supabase.from("telegram_links").select("id", { count: "exact", head: true }),
     supabase.from("telegram_links").select("id", { count: "exact", head: true }).eq("notifications_enabled", true),
-    supabase.from("telegram_links").select("id", { count: "exact", head: true }).gte("linked_at", iso7d),
-    supabase.from("telegram_links").select("id", { count: "exact", head: true }).gte("linked_at", iso30d),
+    supabase.from("telegram_links").select("id", { count: "exact", head: true }).gte("linked_at", new Date(now - 7 * dayMs).toISOString()),
+    supabase.from("telegram_links").select("id", { count: "exact", head: true }).gte("linked_at", since30d),
   ])
   if (linkedTotalResult.error) throw linkedTotalResult.error
   if (notificationsResult.error) throw notificationsResult.error
   if (linked7dResult.error) throw linked7dResult.error
   if (linked30dResult.error) throw linked30dResult.error
 
-  const topUsers: TelegramBotUserStat[] = [...perUser.entries()]
-    .map(([telegramId, user]) => {
-      const link = linkByTelegram.get(telegramId)
-      return {
-        telegramId,
-        telegramUsername: link?.telegram_username ?? null,
-        siteUsername: link?.user_id ? (siteUsernames.get(link.user_id) ?? null) : null,
-        linked: Boolean(link),
-        notificationsEnabled: link?.notifications_enabled ?? false,
-        linkedAt: link?.linked_at ?? null,
-        lastSeenAt: user.lastSeenAt,
-        events7d: user.events7d,
-        events30d: user.events30d,
-      }
-    })
-    .sort((a, b) => b.events30d - a.events30d || (b.lastSeenAt || "").localeCompare(a.lastSeenAt || ""))
-    .slice(0, TELEGRAM_STATS_TOP_USERS)
-
-  const recentEvents: TelegramBotRecentEvent[] = events.slice(0, TELEGRAM_STATS_RECENT_EVENTS).map((event) => {
-    const telegramId = String(event.telegram_id)
-    return {
-      telegramId,
-      telegramUsername: linkByTelegram.get(telegramId)?.telegram_username ?? null,
-      command: event.command,
-      createdAt: event.created_at,
-    }
-  })
-
   return {
     available: true,
-    generatedAt: new Date().toISOString(),
+    eventsWindowTruncated,
+    generatedAt,
     summary: {
       linkedTotal: linkedTotalResult.count ?? 0,
       notificationsEnabled: notificationsResult.count ?? 0,
       linked7d: linked7dResult.count ?? 0,
       linked30d: linked30dResult.count ?? 0,
-      active24h: active24h.size,
-      active7d: active7d.size,
-      active30d: active30d.size,
-      events24h,
-      events7d,
-      events30d: events.length,
-      eventsTotal: eventsTotalResult.count ?? 0,
+      active24h: summary.active24h,
+      active7d: summary.active7d,
+      active30d: summary.active30d,
+      events24h: summary.events24h,
+      events7d: summary.events7d,
+      events30d: summary.events30d,
+      eventsTotal,
     },
-    commandBreakdown: [...commandCounts.entries()]
-      .map(([command, count]) => ({ command, count }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 10),
-    topUsers,
-    recentEvents,
+    commandBreakdown: summary.commandBreakdown,
+    topUsers: toTelegramTopUsers(summary.users, linkByTelegram, siteUsernames),
+    recentEvents: toTelegramRecentEvents(events, linkByTelegram, TELEGRAM_STATS_RECENT_EVENTS),
   }
 }

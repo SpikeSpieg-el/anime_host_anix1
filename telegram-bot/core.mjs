@@ -19,7 +19,9 @@ export function eventCommandOf(message) {
   const text = (message.text || '').trim()
   if (!text) return 'media'
   const first = text.split(/\s/)[0].split('@')[0].toLowerCase()
-  return first.startsWith('/') ? first : 'message'
+  // Колонка telegram_bot_events.command — VARCHAR(64). «/очень-длинная-строка»
+  // без обрезки роняет INSERT с 22001 (value too long), и событие теряется.
+  return first.startsWith('/') ? first.slice(0, 64) : 'message'
 }
 
 export function shouldNotify(subscription, aired, cursor) {
