@@ -16,7 +16,7 @@ interface CoverCache {
 interface CoverContextValue {
   getPoster: (animeId: string, shikimoriUrl: string, romajiName: string, russianName: string, disableExternalAPIs?: boolean, excludeShikimori?: boolean) => Promise<string>
   getBackdrop: (animeId: string, disableExternalAPIs?: boolean) => Promise<string | null>
-  preloadBatch: (animes: Array<{ id: string; shikimoriUrl: string; romajiName: string; russianName: string }>) => Promise<void>
+  preloadBatch: (animes: Array<{ id: string; shikimoriUrl: string; romajiName: string; russianName: string }>) => Promise<Record<string, string>>
   getFromCache: (animeId: string) => { poster: string; backdrop: string | null } | null
   /** Забыть обложку тайтла — вызывается, когда картинка не загрузилась. */
   forgetPoster: (animeId: string) => void
@@ -306,7 +306,16 @@ export function CoverProvider({ children }: { children: React.ReactNode }) {
       return true;
     }).slice(0, 30);
 
-    if (toFetch.length === 0) return;
+    if (toFetch.length === 0) {
+      // Всё уже в кэше — возвращаем его сразу: вызывающий не должен
+      // перечитывать кэш провайдера (замыкание на момент старта устаревает).
+      const cachedMap: Record<string, string> = {};
+      for (const a of animes) {
+        const c = cache[a.id];
+        if (c && isReusablePoster(c.poster)) cachedMap[a.id] = c.poster;
+      }
+      return cachedMap;
+    }
 
     console.log(`[CoverProvider] Preloading batch of ${toFetch.length} posters (out of ${animes.length})`);
     setIsLoading(true);
@@ -375,13 +384,23 @@ export function CoverProvider({ children }: { children: React.ReactNode }) {
         ...newCacheEntries
       }));
 
+      // Возвращаем результат вызывающему напрямую: читать его потом через
+      // getFromCache — гонка с устаревшим замыканием (кэш в нём ещё до батча),
+      // из-за неё расписание показывало «Updated 0 posters» и шики-заглушки.
+      return Object.fromEntries(
+        Object.entries(newCacheEntries).map(([id, e]) => [id, e.poster]),
+      );
+
     } catch (error) {
       console.error('[CoverProvider] Error in batch preload:', error);
       // При ошибке разрешаем все ожидающие заглушками
+      const fallbackMap: Record<string, string> = {};
       toFetch.forEach(anime => {
         const fallback = generateFallbackPoster(anime.russianName || anime.romajiName || "Anime");
+        fallbackMap[anime.id] = fallback;
         deferredResolvers.get(anime.id)?.(fallback);
       });
+      return fallbackMap;
     } finally {
       setIsLoading(false);
       // Очищаем pending
@@ -465,6 +484,12 @@ export function useCover() {
   const ctx = useContext(CoverContext)
   if (!ctx) throw new Error("useCover must be used within CoverProvider")
   return ctx
+}
+
+/** Как useCover, но null вместо throw — для компонентов, которые могут
+ *  рендериться вне CoverProvider (восстановление обложки там просто пропускается). */
+export function useCoverOptional() {
+  return useContext(CoverContext)
 }
 
 function generateFallbackPoster(title: string): string {

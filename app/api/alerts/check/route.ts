@@ -16,6 +16,7 @@ import {
   type TranslationAlertRow,
 } from "@/lib/translation-alerts"
 import { createRateLimiter, getClientIP } from "@/lib/rate-limit"
+import { shikimoriFetch } from "@/lib/shikimori/client"
 
 export const dynamic = "force-dynamic"
 // Kodik + Shikimori + рассылка пушей по нескольким ожиданиям — не быстро.
@@ -137,13 +138,9 @@ async function fetchShikimoriTotals(ids: string[]): Promise<Record<string, Shiki
   if (ids.length === 0) return result
 
   try {
-    const response = await fetch(
+    const response = await shikimoriFetch(
       `https://shikimori.one/api/animes?ids=${ids.join(",")}&limit=50`,
-      {
-        headers: { "User-Agent": "Weebx/1.0 (translation-alerts)" },
-        next: { revalidate: 600 },
-        signal: AbortSignal.timeout?.(8000),
-      },
+      { next: { revalidate: 600 } },
     )
     if (!response.ok) return result
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveBestPoster } from "@/lib/shikimori/images";
+import { shikimoriFetch } from "@/lib/shikimori/client";
 
 interface PosterRequest {
   id: string;
@@ -21,8 +22,7 @@ interface PosterResponse {
 
 async function getShikimoriAnimeData(id: string): Promise<{ posterUrl: string; romajiName: string }> {
   try {
-    const response = await fetch(`https://shikimori.one/api/animes/${encodeURIComponent(id)}`, {
-      headers: { "User-Agent": "Weebx/1.0" },
+    const response = await shikimoriFetch(`https://shikimori.one/api/animes/${encodeURIComponent(id)}`, {
       next: { revalidate: 86400 },
     });
 

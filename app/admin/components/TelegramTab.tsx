@@ -13,7 +13,8 @@ import {
   UserPlus,
   Users,
 } from "lucide-react"
-import { getTelegramBotStats, type TelegramBotStats } from "../actions"
+import { getTelegramBotStats } from "../actions"
+import type { TelegramBotStats } from "@/lib/telegram-stats"
 
 function formatDateTime(iso: string): string {
   try {
@@ -86,10 +87,15 @@ export function TelegramTab() {
   const [stats, setStats] = useState<TelegramBotStats | null>(null)
   const [loading, setLoading] = useState(true)
 
-  const load = useCallback(async () => {
+  /**
+   * `force` — кнопка «Обновить» и повтор после ошибки. Без него серверный
+   * экшен отдаёт кэш до минуты: расчёт — это до ~16 запросов к базе, и
+   * переключение вкладок админки не должно каждый раз читать всё заново.
+   */
+  const load = useCallback(async (force = false) => {
     try {
       setLoading(true)
-      setStats(await getTelegramBotStats())
+      setStats(await getTelegramBotStats({ force }))
     } catch (err: any) {
       console.error("Failed to load telegram bot stats:", err)
       toast.error(String(err?.message || "Не удалось загрузить статистику Telegram-бота"))
@@ -116,7 +122,7 @@ export function TelegramTab() {
       <div className="bg-card border border-border rounded-xl p-4 sm:p-6 text-center space-y-3">
         <p className="text-muted-foreground">Не удалось загрузить статистику.</p>
         <button
-          onClick={load}
+          onClick={() => load(true)}
           className="inline-flex items-center gap-2 min-h-11 px-4 py-2 bg-primary text-primary-foreground rounded hover:opacity-90 transition font-medium"
         >
           <RefreshCw size={16} />
@@ -158,7 +164,7 @@ export function TelegramTab() {
           <span className="break-words">Telegram-бот — статистика</span>
         </h2>
         <button
-          onClick={load}
+          onClick={() => load(true)}
           disabled={loading}
           className="inline-flex items-center gap-2 min-h-11 px-4 py-2 bg-muted border border-border rounded-lg hover:bg-muted/70 transition text-sm font-medium disabled:opacity-50"
         >
@@ -188,6 +194,13 @@ export function TelegramTab() {
           {s.events24h.toLocaleString("ru-RU")}, за 7 дней: {s.events7d.toLocaleString("ru-RU")}, за 30 дней:{" "}
           {s.events30d.toLocaleString("ru-RU")}.
         </p>
+        {stats.eventsWindowTruncated && (
+          <p className="text-xs text-amber-600 dark:text-amber-500">
+            За 30 дней событий больше, чем помещается в одну выборку. «Активны за 30 дней», breakdown и топ
+            построены по последним {s.events30d.toLocaleString("ru-RU")} событиям, поэтому это нижняя оценка.
+            Счётчик «Событий всего» точный.
+          </p>
+        )}
       </Section>
 
       {stats.commandBreakdown.length > 0 && (
@@ -214,7 +227,7 @@ export function TelegramTab() {
         </Section>
       )}
 
-      <Section title="Самые активные пользователи" icon={<BarChart3 size={18} className="text-primary shrink-0" />}>
+      <Section title="Самые активные пользователи (30 дней)" icon={<BarChart3 size={18} className="text-primary shrink-0" />}>
         {stats.topUsers.length === 0 ? (
           <p className="text-sm text-muted-foreground">Пока нет событий за последние 30 дней.</p>
         ) : (
@@ -285,7 +298,8 @@ export function TelegramTab() {
 
       <p className="text-xs text-muted-foreground">
         Данные обновляются при каждом сообщении пользователя в бота. Тексты сообщений не хранятся — только имя
-        команды или категория («текст», «медиа»). События старше 90 дней удаляются автоматически.
+        команды или категория («текст», «медиа»). События старше 90 дней удаляются автоматически. Статистика
+        кэшируется на минуту — кнопка «Обновить» перечитывает её сразу.
       </p>
     </div>
   )
