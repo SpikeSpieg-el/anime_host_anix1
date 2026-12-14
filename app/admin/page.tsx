@@ -22,6 +22,7 @@ import { NewsTab } from "./components/NewsTab"
 import { EditorialTab } from "./components/EditorialTab"
 import { AnalyticsTab } from "./components/AnalyticsTab"
 import { BlacklistTab } from "./components/BlacklistTab"
+import { TelegramTab } from "./components/TelegramTab"
 
 interface BannerFormData {
   name: string
@@ -997,6 +998,8 @@ export default function AdminPage() {
         {activeTab === 'editorial' && <EditorialTab />}
 
         {activeTab === 'tutorial' && <TutorialTab />}
+
+        {activeTab === 'telegram' && <TelegramTab />}
 
         {activeTab === 'analytics' && (
           <AnalyticsTab activeTab={activeTab} onTabChange={setActiveTab} />

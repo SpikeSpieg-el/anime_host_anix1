@@ -10,6 +10,19 @@ import { ADMIN_AUTH_COOKIE, ADMIN_SESSION_TTL_SECONDS, constantTimeStringEqual, 
 import { rateLimiters } from "@/lib/rate-limit"
 import { sanitizeNewsHtml } from "@/lib/news/sanitize-html"
 import { isValidIp, normalizeBlockTarget, subnetForIp } from "@/lib/ip-block"
+import {
+  TELEGRAM_STATS_EVENT_LIMIT,
+  TELEGRAM_STATS_EVENT_PAGE,
+  TELEGRAM_STATS_LINK_LIMIT,
+  TELEGRAM_STATS_RECENT_EVENTS,
+  TELEGRAM_STATS_WINDOW_DAYS,
+  summarizeTelegramEvents,
+  toTelegramRecentEvents,
+  toTelegramTopUsers,
+  type TelegramBotEventRow,
+  type TelegramBotStats,
+  type TelegramLinkRow,
+} from "@/lib/telegram-stats"
 
 export async function adminLogin(formData: FormData) {
   const fieldValue = (name: string) => {
@@ -1895,4 +1908,198 @@ export async function deleteEditorialReview(animeId: string) {
   revalidateTag("editorial-reviews")
   revalidatePath(`/watch/${id}`)
   return true
+}
+
+// ============================================================
+// Статистика Telegram-бота (telegram_bot_events + telegram_links)
+// ============================================================
+//
+// Ответ на вопрос «сколько людей использует Telegram-бота». События пишет
+// сам бот (см. telegram-bot/index.mjs, миграция
+// 20261213000000_telegram_bot_activity.sql): одна строка на каждое личное
+// сообщение. Здесь — только чтение через service-ключ, агрегация окон и
+// топа — в чистых функциях lib/telegram-stats.ts (там же тесты).
+//
+// Пагинация обязательна: PostgREST/Supabase отдаёт не больше `db-max-rows`
+// строк за один запрос (по умолчанию 1000), поэтому `.limit(10 000)` в
+// одиночном запросе молча превращался в 1000 строк, а «активны за 30 дней»
+// и топ пользователей показывали обрезанные значения как точные. Теперь
+// выборка идёт страницами по 1000 строк через .range(), а если окно 30 дней
+// не влезло в лимит, в ответе поднимается eventsWindowTruncated — вкладка
+// честно говорит, что числа неполные.
+
+/** Читает выборку страницами по TELEGRAM_STATS_EVENT_PAGE, но не больше cap строк. */
+async function fetchTelegramPages<T>(
+  buildQuery: (from: number, to: number) => any,
+  cap: number,
+): Promise<T[]> {
+  const rows: T[] = []
+  while (rows.length < cap) {
+    const from = rows.length
+    const to = Math.min(from + TELEGRAM_STATS_EVENT_PAGE, cap) - 1
+    const { data, error } = await buildQuery(from, to)
+    if (error) throw error
+    const page = (data ?? []) as T[]
+    // Конец данных — именно ПУСТАЯ страница, а не «короче запрошенной»:
+    // `db-max-rows` может быть настроен ниже 1000, и тогда короткая страница
+    // означала бы «сервер урезал выдачу», а не «строк больше нет». Смещение
+    // следующего запроса берём по фактически прочитанным строкам (rows.length),
+    // поэтому урезанные сервером страницы не дают ни пропусков, ни наложений.
+    if (!page.length) break
+    rows.push(...page)
+  }
+  return rows
+}
+
+export type {
+  TelegramBotStats,
+  TelegramBotUserStat,
+  TelegramBotRecentEvent,
+  TelegramLinkRow,
+} from "@/lib/telegram-stats"
+
+async function buildTelegramBotStats(): Promise<TelegramBotStats> {
+  const supabase = await getAdminSupabase()
+  const generatedAt = new Date().toISOString()
+  const empty: TelegramBotStats = {
+    available: false,
+    eventsWindowTruncated: false,
+    generatedAt,
+    summary: {
+      linkedTotal: 0, notificationsEnabled: 0, linked7d: 0, linked30d: 0,
+      active24h: 0, active7d: 0, active30d: 0,
+      events24h: 0, events7d: 0, events30d: 0, eventsTotal: 0,
+    },
+    commandBreakdown: [], topUsers: [], recentEvents: [],
+  }
+
+  const now = Date.now()
+  const dayMs = 86_400_000
+  const since30d = new Date(now - TELEGRAM_STATS_WINDOW_DAYS * dayMs).toISOString()
+
+  let events: TelegramBotEventRow[] = []
+  let eventsWindowTruncated = false
+  let eventsTotal = 0
+  try {
+    // +1 строка, чтобы отличить «ровно лимит» от «больше лимита».
+    const rows = await fetchTelegramPages<TelegramBotEventRow>(
+      (from, to) => supabase
+        .from("telegram_bot_events")
+        .select("telegram_id, command, created_at")
+        .gte("created_at", since30d)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to),
+      TELEGRAM_STATS_EVENT_LIMIT + 1,
+    )
+    eventsWindowTruncated = rows.length > TELEGRAM_STATS_EVENT_LIMIT
+    events = eventsWindowTruncated ? rows.slice(0, TELEGRAM_STATS_EVENT_LIMIT) : rows
+
+    // «Событий всего» — отдельный точный head-запрос, он не зависит от лимита.
+    const { count, error } = await supabase
+      .from("telegram_bot_events")
+      .select("id", { count: "exact", head: true })
+    if (error) throw error
+    eventsTotal = count ?? 0
+  } catch (error) {
+    // Событийная таблица появляется миграцией 20261213000000. Пока она не
+    // применена, вкладка честно сообщает «нет данных», а не падает.
+    if (isMissingTableError(error)) return empty
+    throw error
+  }
+
+  const links = await fetchTelegramPages<TelegramLinkRow>(
+    (from, to) => supabase
+      .from("telegram_links")
+      .select("telegram_id, user_id, telegram_username, notifications_enabled, linked_at")
+      .order("linked_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, to),
+    TELEGRAM_STATS_LINK_LIMIT,
+  )
+
+  // Привязки: telegram_id → строка связи (для имён и флага уведомлений).
+  const linkByTelegram = new Map<string, TelegramLinkRow>()
+  for (const link of links) linkByTelegram.set(String(link.telegram_id), link)
+
+  // Имена аккаунтов сайта для привязанных пользователей (партиями, чтобы
+  // не раздувать IN-список).
+  const userIds = [...new Set(links.map((link) => link.user_id).filter((id): id is string => Boolean(id)))]
+  const siteUsernames = new Map<string, string | null>()
+  for (let i = 0; i < userIds.length; i += 200) {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("id, username")
+      .in("id", userIds.slice(i, i + 200))
+    if (error) throw error
+    for (const row of (data || []) as { id: string; username: string | null }[]) {
+      siteUsernames.set(row.id, row.username)
+    }
+  }
+
+  const summary = summarizeTelegramEvents(events, now)
+
+  // «Всего привязок/включённых уведомлений» и привязки за неделю/месяц —
+  // отдельными точными счётчиками, а не по limit-ной выборке.
+  const [linkedTotalResult, notificationsResult, linked7dResult, linked30dResult] = await Promise.all([
+    supabase.from("telegram_links").select("id", { count: "exact", head: true }),
+    supabase.from("telegram_links").select("id", { count: "exact", head: true }).eq("notifications_enabled", true),
+    supabase.from("telegram_links").select("id", { count: "exact", head: true }).gte("linked_at", new Date(now - 7 * dayMs).toISOString()),
+    supabase.from("telegram_links").select("id", { count: "exact", head: true }).gte("linked_at", since30d),
+  ])
+  if (linkedTotalResult.error) throw linkedTotalResult.error
+  if (notificationsResult.error) throw notificationsResult.error
+  if (linked7dResult.error) throw linked7dResult.error
+  if (linked30dResult.error) throw linked30dResult.error
+
+  return {
+    available: true,
+    eventsWindowTruncated,
+    generatedAt,
+    summary: {
+      linkedTotal: linkedTotalResult.count ?? 0,
+      notificationsEnabled: notificationsResult.count ?? 0,
+      linked7d: linked7dResult.count ?? 0,
+      linked30d: linked30dResult.count ?? 0,
+      active24h: summary.active24h,
+      active7d: summary.active7d,
+      active30d: summary.active30d,
+      events24h: summary.events24h,
+      events7d: summary.events7d,
+      events30d: summary.events30d,
+      eventsTotal,
+    },
+    commandBreakdown: summary.commandBreakdown,
+    topUsers: toTelegramTopUsers(summary.users, linkByTelegram, siteUsernames),
+    recentEvents: toTelegramRecentEvents(events, linkByTelegram, TELEGRAM_STATS_RECENT_EVENTS),
+  }
+}
+
+/**
+ * Кэш ответа вкладки «Telegram» на минуту.
+ *
+ * Один расчёт — это до ~16 запросов к Supabase (11 страниц событий, 4 точных
+ * счётчика, привязки, профили). Вкладка запрашивает статистику на каждом
+ * монтировании, поэтому переключение вкладок админки туда-обратно каждый раз
+ * читало всё заново. Данные здесь не критичны к секундам: минута устаревания
+ * незаметна, а кнопка «Обновить» кэш обходит.
+ *
+ * Кэш живёт в памяти процесса и общий для всех администраторов: ответ не
+ * содержит ничего, что зависит от того, кто смотрит (только агрегаты по боту).
+ * `generatedAt` остаётся временем реального расчёта, а не временем чтения.
+ */
+const TELEGRAM_STATS_CACHE_MS = 60_000
+let telegramStatsCache: { value: TelegramBotStats; expiresAt: number } | null = null
+
+export async function getTelegramBotStats(options?: { force?: boolean }): Promise<TelegramBotStats> {
+  // Аргумент приходит с клиента, поэтому проверяем строго на `true`:
+  // любое другое значение (объект, строка, event) кэш не обходит.
+  const force = options?.force === true
+  if (!force && telegramStatsCache && telegramStatsCache.expiresAt > Date.now()) {
+    return telegramStatsCache.value
+  }
+
+  const stats = await buildTelegramBotStats()
+  telegramStatsCache = { value: stats, expiresAt: Date.now() + TELEGRAM_STATS_CACHE_MS }
+  return stats
 }

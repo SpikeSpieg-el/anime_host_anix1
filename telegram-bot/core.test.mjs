@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { commandOf, createCode, errorLabel, shouldNotify, scanEpisodes } from './core.mjs'
+import { commandOf, createCode, errorLabel, eventCommandOf, shouldNotify, scanEpisodes } from './core.mjs'
 
 test('codes match the existing website API', () => {
   for (let i = 0; i < 100; i++) assert.match(createCode(), /^[A-HJ-NP-Z2-9]{8}$/)
@@ -10,6 +10,18 @@ test('only private user commands are accepted', () => {
   assert.equal(commandOf({ chat: { type: 'private' }, from: { is_bot: true }, text: '/link' }), null)
   assert.equal(commandOf({ chat: { type: 'private' }, text: '/sync@WeebxBot' }), '/sync')
   assert.equal(commandOf(undefined), null)
+})
+test('usage events keep only the command name or a category marker', () => {
+  assert.equal(eventCommandOf({ chat: { type: 'group' }, text: '/link' }), null)
+  assert.equal(eventCommandOf({ chat: { type: 'private' }, from: { is_bot: true }, text: '/link' }), null)
+  assert.equal(eventCommandOf(undefined), null)
+  assert.equal(eventCommandOf({ chat: { type: 'private' }, text: '/sync@WeebxBot extra' }), '/sync')
+  assert.equal(eventCommandOf({ chat: { type: 'private' }, text: 'привет' }), 'message')
+  assert.equal(eventCommandOf({ chat: { type: 'private' }, sticker: {} }), 'media')
+  // VARCHAR(64): слишком длинная «команда» не должна ронять INSERT (22001).
+  const long = eventCommandOf({ chat: { type: 'private' }, text: '/' + 'a'.repeat(200) })
+  assert.equal(long.length, 64)
+  assert.match(long, /^\/a+$/)
 })
 test('baseline, Telegram cursor and explicit episode preference are respected', () => {
   const s = { baseline_episode: 5, notify_new_episodes: true, last_notified_episode: 99 }
@@ -140,6 +152,16 @@ test('first scan seeds silently, then a new episode is sent once per subscriber'
   assert.equal((await scanEpisodes(f.args)).sent, 2)
   assert.ok(f.messages.every(m => m.text.endsWith('/watch/123?episode=5')))
   assert.equal((await scanEpisodes(f.args)).sent, 0)
+})
+
+test('остановка (SIGTERM) прекращает скан, не досматривая все тайтлы', async () => {
+  const f = fixture({ animeIds: ['123', '456', '789'] })
+  // Флаг взводится после первой отправки: скан должен выйти до второго
+  // запроса к Shikimori, а не обходить всю библиотеку по 1.1 с на тайтл.
+  f.args.shouldStop = () => f.messages.length > 0
+  const stats = await scanEpisodes(f.args)
+  assert.deepEqual(f.fetches, ['123'])
+  assert.equal(stats.sent, 1)
 })
 
 test('a scan with no eligible subscriptions returns a zero summary', async () => {
