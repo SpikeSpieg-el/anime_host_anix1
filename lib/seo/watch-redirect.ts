@@ -11,7 +11,7 @@
  * Middleware отвечает до рендера, поэтому здесь можно отдать настоящий 301.
  * Модуль совместим с edge runtime (только fetch + Map).
  */
-import { HEADERS } from "@/lib/shikimori/config"
+import { API_HEADERS } from "@/lib/shikimori/config"
 import { getWatchSegment } from "@/lib/seo/watch-url"
 
 type CacheEntry = { segment: string | null; expiresAt: number }
@@ -89,7 +89,7 @@ export async function lookupWatchSegment(
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), Math.min(MIRROR_TIMEOUT_MS, remaining))
         try {
-          const res = await fetchImpl(url, { headers: HEADERS, signal: controller.signal })
+          const res = await fetchImpl(url, { headers: API_HEADERS, signal: controller.signal })
           if (res.status === 404) {
             remember(id, null)
             return null

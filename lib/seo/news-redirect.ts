@@ -1,4 +1,4 @@
-import { BASE_URL, HEADERS } from "@/lib/shikimori/config"
+import { API_HEADERS, BASE_URL } from "@/lib/shikimori/config"
 import { getNewsSegment } from "@/lib/seo/news-url"
 
 const POSITIVE_TTL_MS = 12 * 60 * 60 * 1000
@@ -44,7 +44,7 @@ async function lookupSegment(id: string, fetchImpl: typeof fetch): Promise<strin
     const timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS)
     try {
       let url = `${BASE_URL}/topics/${id}`
-      let headers: Record<string, string> = HEADERS
+      let headers: Record<string, string> = API_HEADERS
       const customId = /^custom-([0-9a-f-]{36})$/i.exec(id)?.[1]
 
       if (id.startsWith("custom-")) {

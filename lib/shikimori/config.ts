@@ -1,9 +1,46 @@
 export const BASE_URL = "https://shikimori.one/api";
 export const SITE_URL = "https://shikimori.one";
 
+/**
+ * User-Agent для запросов к API Shikimori.
+ *
+ * Требование официальной документации (https://shikimori.one/api/doc):
+ *   «Add your Oauth2 Application name to User-Agent requests header.
+ *    Don't mimic a browser.
+ *    Your IP address may be banned if you use API without properly set
+ *    User-Agent header.»
+ *
+ * До 14.12.2026 здесь стоял UA Chrome — то есть ровно та мимикрия под браузер,
+ * за которую Shikimori банит адрес. Дополнительно Cloudflare считает такой
+ * запрос ботом (браузерный UA + TLS-отпечаток Node) и отвечает челленджем.
+ * Честный UA приложения проходит как обычный API-клиент.
+ *
+ * Переопределяется переменной SHIKIMORI_USER_AGENT (например, если появится
+ * зарегистрированное OAuth-приложение со своим именем).
+ */
+export const SHIKIMORI_APP_NAME = "weeb-x.com";
+export const SHIKIMORI_API_USER_AGENT =
+  (process.env.SHIKIMORI_USER_AGENT || "").trim() ||
+  `${SHIKIMORI_APP_NAME}/1.0 (+https://weeb-x.com)`;
+
+/** Заголовки для API-запросов: UA приложения, никакой мимикрии под браузер. */
+export const API_HEADERS = {
+  "User-Agent": SHIKIMORI_API_USER_AGENT,
+  "Accept": "application/json",
+};
+
+/**
+ * Браузерный UA — только для HTML-страниц сайта (не API).
+ * Сегодня это единственное оставшееся использование: страницы Shikimori
+ * парсить нельзя (тоже требование документации), поэтому новые вызовы с
+ * этими заголовками добавлять не нужно.
+ */
+export const BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
 export const HEADERS = {
-  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-  "Accept": "application/json"
+  "User-Agent": BROWSER_USER_AGENT,
+  "Accept": "application/json",
 };
 
 

@@ -1,5 +1,5 @@
 import { shikimoriJson } from "./shikimori/client"
-import { BASE_URL, HEADERS } from "./shikimori/config"
+import { API_HEADERS, BASE_URL } from "./shikimori/config"
 import { upgradeShikimoriUrl } from "./shikimori/utils"
 
 export interface DynamicBannerCharacter {
@@ -76,7 +76,7 @@ export async function resolveDynamicBanner(): Promise<DynamicBannerContent | nul
     const currentYear = new Date().getFullYear()
     const ongoingData = await shikimoriJson<ShikimoriOngoingAnime[]>(
       `${BASE_URL}/animes?limit=50&status=ongoing&order=ranked&score=6&season=${currentYear}`,
-      { next: { revalidate: 1800 }, headers: HEADERS },
+      { next: { revalidate: 1800 }, headers: API_HEADERS },
       { fallback: [] }
     )
 
@@ -94,7 +94,7 @@ export async function resolveDynamicBanner(): Promise<DynamicBannerContent | nul
       // Fallback: try without season filter if current year returns nothing
       const fallbackData = await shikimoriJson<ShikimoriOngoingAnime[]>(
         `${BASE_URL}/animes?limit=30&status=ongoing&order=ranked&score=6`,
-        { next: { revalidate: 1800 }, headers: HEADERS },
+        { next: { revalidate: 1800 }, headers: API_HEADERS },
         { fallback: [] }
       )
       const fallbackSafe = fallbackData.filter(a => {
@@ -124,7 +124,7 @@ async function buildBannerFromAnimes(
 
   const rolesData = await shikimoriJson<ShikimoriRole[]>(
     `${BASE_URL}/animes/${selectedAnime.id}/roles`,
-    { next: { revalidate: 3600 }, headers: HEADERS },
+    { next: { revalidate: 3600 }, headers: API_HEADERS },
     { fallback: [] }
   )
 
@@ -139,7 +139,7 @@ async function buildBannerFromAnimes(
     const fallbackAnime = animes[nextIndex]
     const fallbackRoles = await shikimoriJson<ShikimoriRole[]>(
       `${BASE_URL}/animes/${fallbackAnime.id}/roles`,
-      { next: { revalidate: 3600 }, headers: HEADERS },
+      { next: { revalidate: 3600 }, headers: API_HEADERS },
       { fallback: [] }
     )
     const fallbackMain = fallbackRoles.filter(r => {
