@@ -99,79 +99,45 @@ export async function POST(request: Request) {
 
     const normalized = code.trim().toUpperCase()
 
-    const { data: codeData, error: findError } = await supabaseAdmin
-      .from("telegram_link_codes")
-      .select("id, telegram_id, telegram_username, status, expires_at")
-      .eq("code", normalized)
-      .eq("status", "pending")
-      .limit(1)
-      .maybeSingle()
+    // Вся привязка — одна транзакция в БД (миграция
+    // 20261214000002_consume_telegram_link_code.sql): проверка срока, погашение
+    // кода, удаление прежних привязок и вставка новой. Раньше это были четыре
+    // отдельных запроса, поэтому падение INSERT оставляло человека без
+    // привязки вообще, а код уже был потрачен.
+    const { data, error } = await supabaseAdmin.rpc("consume_telegram_link_code", {
+      p_code: normalized,
+      p_user_id: user.id,
+    })
 
-    if (findError) {
-      console.error("[telegram/link] code lookup failed:", findError)
-      return NextResponse.json({ success: false, error: "Failed to verify code" }, { status: 500 })
+    if (error) {
+      console.error("[telegram/link] consume link code failed:", error)
+      // PGRST202/42883 — на сервере не применена миграция. Это ошибка
+      // развёртывания, и сообщать «не удалось привязать» было бы враньём.
+      const missingFunction = error.code === "PGRST202" || error.code === "42883"
+      return NextResponse.json(
+        { success: false, error: missingFunction ? "Server misconfigured" : "Failed to link account" },
+        { status: 500 },
+      )
     }
 
-    if (!codeData) {
+    const result = (data ?? {}) as { ok?: boolean; error?: string; telegram_username?: string | null }
+
+    if (!result.ok) {
+      if (result.error === "expired") {
+        return NextResponse.json({ success: false, error: "Code has expired" }, { status: 410 })
+      }
+      if (result.error === "invalid_code") {
+        return NextResponse.json({ success: false, error: "Invalid code format" }, { status: 400 })
+      }
       return NextResponse.json(
         { success: false, error: "Code not found or already used" },
         { status: 404 },
       )
     }
 
-    if (new Date(codeData.expires_at) < new Date()) {
-      await supabaseAdmin
-        .from("telegram_link_codes")
-        .update({ status: "expired" })
-        .eq("id", codeData.id)
-        .eq("status", "pending")
-
-      return NextResponse.json({ success: false, error: "Code has expired" }, { status: 410 })
-    }
-
-    // Потребляем код
-    const { data: consumed, error: consumeError } = await supabaseAdmin
-      .from("telegram_link_codes")
-      .update({
-        status: "linked",
-        user_id: user.id,
-        linked_at: new Date().toISOString(),
-      })
-      .eq("id", codeData.id)
-      .eq("status", "pending")
-      .select("id")
-
-    if (consumeError || !consumed || consumed.length === 0) {
-      return NextResponse.json(
-        { success: false, error: "Code not found or already used" },
-        { status: 409 },
-      )
-    }
-
-    // Удаляем старые привязки
-    await supabaseAdmin
-      .from("telegram_links")
-      .delete()
-      .or(`telegram_id.eq.${codeData.telegram_id},user_id.eq.${user.id}`)
-
-    // Создаем новую запись
-    const { error: linkError } = await supabaseAdmin.from("telegram_links").insert({
-      telegram_id: codeData.telegram_id,
-      chat_id: codeData.telegram_id,
-      telegram_username: codeData.telegram_username ?? null,
-      user_id: user.id,
-      notifications_enabled: true,
-      linked_at: new Date().toISOString(),
-    })
-
-    if (linkError) {
-      console.error("[telegram/link] link insert failed:", linkError)
-      return NextResponse.json({ success: false, error: "Failed to link account" }, { status: 500 })
-    }
-
     return NextResponse.json({
       success: true,
-      telegramUsername: codeData.telegram_username ?? null,
+      telegramUsername: result.telegram_username ?? null,
     })
   } catch (error) {
     console.error("[telegram/link] POST error:", error)
@@ -229,14 +195,22 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, error: "Server configuration error" }, { status: 500 })
     }
 
-    const { error } = await supabaseAdmin
+    // .select("id") нужен, чтобы отличить «обновили» от «строки нет»: UPDATE
+    // без совпадений Supabase ошибкой не считает, и человек получал
+    // success: true, хотя Telegram уже отвязан (например, в другой вкладке).
+    const { data, error } = await supabaseAdmin
       .from("telegram_links")
       .update({ notifications_enabled: value })
       .eq("user_id", user.id)
+      .select("id")
 
     if (error) {
       console.error("[telegram/link] PATCH failed:", error)
       return NextResponse.json({ success: false, error: "Failed to update" }, { status: 500 })
+    }
+
+    if (!data || data.length === 0) {
+      return NextResponse.json({ success: false, error: "Telegram is not linked" }, { status: 404 })
     }
 
     return NextResponse.json({ success: true, notificationsEnabled: value })

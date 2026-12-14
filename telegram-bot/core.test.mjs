@@ -18,6 +18,10 @@ test('usage events keep only the command name or a category marker', () => {
   assert.equal(eventCommandOf({ chat: { type: 'private' }, text: '/sync@WeebxBot extra' }), '/sync')
   assert.equal(eventCommandOf({ chat: { type: 'private' }, text: 'привет' }), 'message')
   assert.equal(eventCommandOf({ chat: { type: 'private' }, sticker: {} }), 'media')
+  // VARCHAR(64): слишком длинная «команда» не должна ронять INSERT (22001).
+  const long = eventCommandOf({ chat: { type: 'private' }, text: '/' + 'a'.repeat(200) })
+  assert.equal(long.length, 64)
+  assert.match(long, /^\/a+$/)
 })
 test('baseline, Telegram cursor and explicit episode preference are respected', () => {
   const s = { baseline_episode: 5, notify_new_episodes: true, last_notified_episode: 99 }
@@ -148,6 +152,16 @@ test('first scan seeds silently, then a new episode is sent once per subscriber'
   assert.equal((await scanEpisodes(f.args)).sent, 2)
   assert.ok(f.messages.every(m => m.text.endsWith('/watch/123?episode=5')))
   assert.equal((await scanEpisodes(f.args)).sent, 0)
+})
+
+test('остановка (SIGTERM) прекращает скан, не досматривая все тайтлы', async () => {
+  const f = fixture({ animeIds: ['123', '456', '789'] })
+  // Флаг взводится после первой отправки: скан должен выйти до второго
+  // запроса к Shikimori, а не обходить всю библиотеку по 1.1 с на тайтл.
+  f.args.shouldStop = () => f.messages.length > 0
+  const stats = await scanEpisodes(f.args)
+  assert.deepEqual(f.fetches, ['123'])
+  assert.equal(stats.sent, 1)
 })
 
 test('a scan with no eligible subscriptions returns a zero summary', async () => {

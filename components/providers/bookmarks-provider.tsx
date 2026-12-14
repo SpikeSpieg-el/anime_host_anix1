@@ -7,6 +7,7 @@ import { useAuth } from "@/components/auth/auth-provider"
 import { activityRecorder } from "./account-stats-recorder"
 import { AnalyticsEvent } from "@/lib/analytics"
 import { loggers } from "@/lib/logger"
+import { isPlaceholderPoster } from "@/lib/poster-url"
 
 type BookmarkAnime = Anime & {
   is_completed?: boolean
@@ -72,6 +73,9 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
           if (data && isMounted) {
             const remoteItems = data.map((row: any) => ({
               ...row.anime_data,
+              // старые снимки с data:-заглушкой: чистим в памяти, карточка
+              // догиружит настоящую обложку (см. AnimeCard)
+              poster: isPlaceholderPoster(row.anime_data?.poster) ? "" : row.anime_data?.poster,
               is_completed: row.is_completed || false,
               created_at: row.created_at
             }))
@@ -80,7 +84,9 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
         } else {
           // Если нет - из LocalStorage (сортируем новые первыми)
           if (isMounted) {
-            const local = safeParseBookmarks(window.localStorage.getItem(STORAGE_KEY))
+            const local = safeParseBookmarks(window.localStorage.getItem(STORAGE_KEY)).map(
+              (a) => ({ ...a, poster: isPlaceholderPoster(a.poster) ? "" : a.poster }),
+            )
             local.sort((a, b) => {
               if (!a.created_at && !b.created_at) return 0
               if (!a.created_at) return 1
@@ -197,21 +203,28 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
   )
 
   const add = useCallback(async (anime: BookmarkAnime) => {
+    // Заглушку (data:/fallback/missing) в закладку не пишем: снимок в БД
+    // жил бы вечно, а AnimeCard теперь по пустому poster один раз
+    // догиружает настоящую обложку через CoverProvider.
+    const cleanAnime: BookmarkAnime = {
+      ...anime,
+      poster: isPlaceholderPoster(anime.poster) ? "" : anime.poster,
+    }
     setItems((prev) => {
       if (prev.some((a) => a.id === anime.id)) return prev
-      return [anime, ...prev]
+      return [cleanAnime, ...prev]
     })
 
     // Dispatch event for auth prompt (for guests)
     if (!user) {
-      window.dispatchEvent(new CustomEvent('bookmark-added', { detail: { anime } }))
+      window.dispatchEvent(new CustomEvent('bookmark-added', { detail: { anime: cleanAnime } }))
     }
 
     if (user) {
       const { error } = await supabase.from('bookmarks').insert({
         user_id: user.id,
         anime_id: anime.id,
-        anime_data: anime,
+        anime_data: cleanAnime,
         created_at: new Date().toISOString()
       })
       if (error && error.code !== '23505') {
@@ -279,17 +292,22 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
     // писало DELETE в БД и не трекалось в аналитике).
     const alreadySaved = items.some((a) => a.id === anime.id)
     const isAdded = !alreadySaved
+    // как в add(): заглушку в снимок закладки не пишем (см. комментарий там)
+    const cleanAnime: BookmarkAnime = {
+      ...anime,
+      poster: isPlaceholderPoster(anime.poster) ? "" : anime.poster,
+    }
     setItems((prev) => {
       if (alreadySaved) {
         return prev.filter((a) => a.id !== anime.id)
       }
       if (prev.some((a) => a.id === anime.id)) return prev
-      return [anime, ...prev]
+      return [cleanAnime, ...prev]
     })
 
     // Dispatch event for auth prompt (for guests when adding)
     if (isAdded && !user) {
-      window.dispatchEvent(new CustomEvent('bookmark-added', { detail: { anime } }))
+      window.dispatchEvent(new CustomEvent('bookmark-added', { detail: { anime: cleanAnime } }))
     }
 
     try {
@@ -307,7 +325,7 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
         const { error } = await supabase.from('bookmarks').insert({
           user_id: user.id,
           anime_id: anime.id,
-          anime_data: anime,
+          anime_data: cleanAnime,
           created_at: new Date().toISOString()
         })
         if (error && error.code !== '23505') {

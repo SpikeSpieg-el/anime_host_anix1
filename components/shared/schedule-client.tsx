@@ -7,6 +7,7 @@ import { Calendar, Clock, AlertCircle, Filter, Bookmark, Loader2 } from "lucide-
 import { cn } from "@/lib/utils"
 import { useBookmarks } from "@/components/providers/bookmarks-provider"
 import { useCover } from "@/components/providers/cover-provider"
+import { isPlaceholderPoster } from "@/lib/poster-url"
 
 interface ScheduleClientProps {
   schedule: { [key: number]: Anime[] }
@@ -38,12 +39,17 @@ export function ScheduleClient({ schedule: initialSchedule }: ScheduleClientProp
   const [schedule, setSchedule] = useState(initialSchedule)
   const scrollRef = useRef<HTMLDivElement>(null)
   const { items: bookmarks } = useBookmarks()
-  const { preloadBatch, getFromCache } = useCover()
+  const { preloadBatch } = useCover()
   const loadedDaysRef = useRef<Set<number>>(new Set())
-  const getFromCacheRef = useRef(getFromCache)
-  useEffect(() => {
-    getFromCacheRef.current = getFromCache
-  }, [getFromCache])
+  // Актуальная ссылка на preloadBatch: провайдер пересоздаёт функцию на
+  // каждое изменение кэша. В deps эффекта её не держим (иначе эффект
+  // перезапускался после каждого батча и дни помечались loaded раньше,
+  // чем их постеры успевали примениться), а результат батча читаем из
+  // возвращённой карты, а не из getFromCache — то замыкание устаревает
+  // на момент старта и даёт вечное «Updated 0 posters» на холодном кэше
+  // (первый заход с главной: в localStorage обложек ещё нет).
+  const preloadRef = useRef(preloadBatch)
+  preloadRef.current = preloadBatch
 
   // Генерируем данные для дней: -6 дней от сегодня ... Сегодня ... +6 дней
   const rollingDays = useMemo(() => {
@@ -122,32 +128,32 @@ export function ScheduleClient({ schedule: initialSchedule }: ScheduleClientProp
       }))
 
       // Use CoverProvider's preloadBatch - loads posters in background
-      // Don't await - let it run in background without blocking UI
-      preloadBatch(posterRequests).then(() => {
+      // Don't await - let it run in background without blocking UI.
+      // Результат берём из возвращённой карты батча (см. preloadRef выше):
+      // перечитывание через getFromCache после await — гонка со старым
+      // замыканием, на холодном кэше там пусто и карточки навсегда
+      // оставались с шики-заглушкой missing_original.
+      preloadRef.current(posterRequests).then((posters) => {
         const duration = Date.now() - startTime
         console.log(`[ScheduleClient] Preload batch for day ${dayId} completed in ${duration}ms`)
-        
-        // Update schedule with posters from cache (non-blocking)
-        // Use setTimeout to defer state update and prevent UI blocking
-        setTimeout(() => {
-          setSchedule(prevSchedule => {
-            const newSchedule = { ...prevSchedule }
-            let updatedCount = 0
-            
-            newSchedule[dayId] = prevSchedule[dayId].map(anime => {
-              const cached = getFromCacheRef.current(anime.id)
-              // Don't overwrite good URLs with data URI fallbacks
-              if (cached && cached.poster && cached.poster !== anime.poster && !cached.poster.startsWith('data:')) {
-                updatedCount++
-                return { ...anime, poster: cached.poster }
-              }
-              return anime
-            })
-            
-            console.log(`[ScheduleClient] Updated ${updatedCount} posters for day ${dayId}`)
-            return newSchedule
+
+        setSchedule(prevSchedule => {
+          const newSchedule = { ...prevSchedule }
+          let updatedCount = 0
+
+          newSchedule[dayId] = (prevSchedule[dayId] || []).map(anime => {
+            const poster = posters[anime.id]
+            // Don't overwrite good URLs with placeholders (data:/missing/…)
+            if (poster && poster !== anime.poster && !isPlaceholderPoster(poster)) {
+              updatedCount++
+              return { ...anime, poster }
+            }
+            return anime
           })
-        }, 0)
+
+          console.log(`[ScheduleClient] Updated ${updatedCount} posters for day ${dayId}`)
+          return newSchedule
+        })
       }).catch(error => {
         console.error('[ScheduleClient] Error in preloadBatch:', error)
         // Remove from loaded set on error so it can be retried
@@ -155,28 +161,35 @@ export function ScheduleClient({ schedule: initialSchedule }: ScheduleClientProp
       })
     }
 
+    const timers: ReturnType<typeof setTimeout>[] = []
     const currentDayInfo = rollingDays.find(d => d.offset === selectedOffset)
     if (currentDayInfo) {
       // Load current day immediately
-      setTimeout(() => loadPostersForDay(currentDayInfo.scheduleId), 500)
-      
+      timers.push(setTimeout(() => loadPostersForDay(currentDayInfo.scheduleId), 500))
+
       // Load 2 days to the left with delay
       for (let i = 1; i <= 2; i++) {
         const leftDay = rollingDays.find(d => d.offset === selectedOffset - i)
         if (leftDay) {
-          setTimeout(() => loadPostersForDay(leftDay.scheduleId), 500 + i * 300)
+          timers.push(setTimeout(() => loadPostersForDay(leftDay.scheduleId), 500 + i * 300))
         }
       }
-      
+
       // Load 2 days to the right with delay
       for (let i = 1; i <= 2; i++) {
         const rightDay = rollingDays.find(d => d.offset === selectedOffset + i)
         if (rightDay) {
-          setTimeout(() => loadPostersForDay(rightDay.scheduleId), 500 + i * 300)
+          timers.push(setTimeout(() => loadPostersForDay(rightDay.scheduleId), 500 + i * 300))
         }
       }
     }
-  }, [selectedOffset, rollingDays, preloadBatch, getFromCache])
+    // Без cleanup таймеры переживали перемонтирование (клиентская навигация
+    // туда-обратно): мёртвый инстанс всё равно дёргал API и метил свои
+    // loadedDays, а живой успевал показать только шики-заглушки.
+    return () => timers.forEach(clearTimeout)
+    // Только selectedOffset/rollingDays: preloadBatch — через preloadRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedOffset, rollingDays])
 
   const currentDayInfo = rollingDays.find(d => d.offset === selectedOffset)!
   const activeAnimes = schedule[currentDayInfo.scheduleId] || []

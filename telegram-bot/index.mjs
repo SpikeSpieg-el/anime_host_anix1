@@ -90,6 +90,35 @@ async function fetchEpisodes(id) {
 let startupStage = 'database connection'
 const instanceId = randomUUID()
 const LEASE_SECONDS = 120
+// Состояние фонового скана: один цикл за раз, следующий — по расписанию.
+let nextScan = 0
+let scanRunning = false
+
+async function runScanCycle() {
+  if (scanRunning || stopping) return
+  scanRunning = true
+  try {
+    const stats = await scanEpisodes({ db, telegram, fetchEpisodes, siteUrl, shouldStop: () => stopping })
+    console.log(`[telegram] Episode scan complete: ${JSON.stringify(stats)}`)
+    nextScan = Date.now() + interval
+  } catch (error) {
+    if (!stopping) {
+      console.error(`[telegram] Episode scan failed to load subscriptions (${errorLabel(error)}); retry in 60s`)
+      nextScan = Date.now() + 60000
+    }
+  } finally {
+    scanRunning = false
+  }
+  if (stopping) return
+  // Чистка независима от результата скана: протухшие коды и старые события
+  // надо убирать и тогда, когда Shikimori недоступен.
+  try {
+    await db.query('SELECT cleanup_telegram_link_codes()')
+    await db.query('SELECT cleanup_telegram_bot_events()')
+  } catch (error) {
+    if (!stopping) console.error(`[telegram] Cleanup failed (${errorLabel(error)})`)
+  }
+}
 
 async function main() {
   await db.connect()
@@ -121,34 +150,28 @@ async function main() {
   await db.query('SELECT code FROM telegram_link_codes LIMIT 0')
   await db.query('SELECT anime_id FROM title_subscriptions LIMIT 0')
   await db.query('SELECT telegram_id FROM telegram_bot_events LIMIT 0')
+  await db.query('SELECT update_offset FROM telegram_bot_state LIMIT 0')
+  // Смещение getUpdates переживает рестарт: иначе каждый деплой повторно
+  // обрабатывал последние апдейты — дубль события в статистике, второй ответ
+  // на команду и лишний код привязки. См. миграцию
+  // 20261214000001_telegram_bot_update_offset.sql.
+  const { rows: stateRows } = await db.query('SELECT update_offset FROM telegram_bot_state WHERE id = 1')
+  let offset = Number(stateRows[0]?.update_offset || 0)
   startupStage = 'Telegram setMyCommands'
   await telegram('setMyCommands', { commands: [
     { command: 'start', description: 'Помощь' },
     { command: 'link', description: 'Привязать аккаунт' },
     { command: 'sync', description: 'Проверить синхронизацию' },
   ] })
-  let offset = 0
-  let nextScan = 0
-  console.log(`[telegram] Bot 0.1 started; episode scan interval=${interval}ms`)
+  console.log(`[telegram] Bot 0.1 started; episode scan interval=${interval}ms; resume offset=${offset}`)
   while (!stopping) {
-    if (Date.now() >= nextScan) {
-      try {
-        const stats = await scanEpisodes({ db, telegram, fetchEpisodes, siteUrl })
-        console.log(`[telegram] Episode scan complete: ${JSON.stringify(stats)}`)
-        nextScan = Date.now() + interval
-      } catch (error) {
-        if (stopping) break
-        console.error(`[telegram] Episode scan failed to load subscriptions (${errorLabel(error)}); retry in 60s`)
-        nextScan = Date.now() + 60000
-      }
-      if (stopping) break
-      try {
-        await db.query('SELECT cleanup_telegram_link_codes()')
-        await db.query('SELECT cleanup_telegram_bot_events()')
-      } catch (error) {
-        if (!stopping) console.error(`[telegram] Link code cleanup failed (${errorLabel(error)})`)
-      }
-    }
+    // Скан серий идёт ФОНОМ и не задерживает команды. Раньше он выполнялся
+    // прямо в этом цикле: на каждую проверяемую подписку уходит >=1.1 с
+    // (лимит Shikimori), и на сотне тайтлов бот полторы-две минуты не читал
+    // getUpdates — человек писал /link и ждал ответа молча.
+    // pg.Client выполняет запросы последовательно, но запросы скана короткие
+    // (долгие здесь только внешние HTTP-вызовы), поэтому очередь не копится.
+    if (!scanRunning && Date.now() >= nextScan) void runScanCycle()
     if (stopping) break
     try {
       const updates = await telegram('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] })
@@ -160,6 +183,19 @@ async function main() {
         try { await handle(update.message) }
         catch { console.error('[telegram] Command failed; user can retry') }
         offset = update.update_id + 1
+        // Пишем смещение сразу после обработки: рестарт между апдейтами не
+        // должен отдавать их заново. Гарантия — at-least-once, потерять
+        // сообщение хуже, чем изредка повторить.
+        try {
+          // Upsert, а не UPDATE: если строку состояния кто-то удалил, бот не
+          // должен молча терять смещение (UPDATE по несуществующей строке — не
+          // ошибка, и рестарт снова пошёл бы с нуля).
+          await db.query(`INSERT INTO telegram_bot_state (id, update_offset, updated_at)
+            VALUES (1, $1, now())
+            ON CONFLICT (id) DO UPDATE SET update_offset = EXCLUDED.update_offset, updated_at = now()`, [offset])
+        } catch (error) {
+          console.error(`[telegram] Offset persist failed (${errorLabel(error)})`)
+        }
       }
     } catch (error) {
       if (!stopping) {
@@ -168,6 +204,9 @@ async function main() {
       }
     }
   }
+  // Даём фоновому скану договориться с базой до её закрытия в finally:
+  // abort() уже прервал внешние запросы, поэтому ожидание короткое.
+  for (let i = 0; i < 100 && scanRunning; i++) await sleep(100)
 }
 main().catch(error => {
   const dbPass = (() => {
