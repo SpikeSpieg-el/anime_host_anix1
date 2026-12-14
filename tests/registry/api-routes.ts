@@ -52,6 +52,7 @@ export const API_ROUTES: ApiRegistryEntry[] = [
   { path: "/api/dust", methods: ["GET", "POST"], auth: "bearer" },
   { path: "/api/gacha/spin-art", methods: ["POST"], auth: "public", notes: "поиск арта, без сессии" },
   { path: "/api/gift/claim", methods: ["POST"], auth: "bearer" },
+  { path: "/api/health/shikimori", methods: ["GET"], auth: "public", notes: "диагностика зеркал Shikimori: выбранный домен, статусы зеркал, признак бана по IP, контрольный запрос из контейнера" },
   { path: "/api/hentasis", methods: ["GET"], auth: "public" },
   { path: "/api/hero-recommendation", methods: ["GET"], auth: "bearer" },
   { path: "/api/home-data", methods: ["GET"], auth: "public" },

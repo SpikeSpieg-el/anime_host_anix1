@@ -4,6 +4,8 @@ vi.mock("@/lib/shikimori/mirror", () => ({
   toActiveShikimoriOrigin: (url: string) => url,
   noteShikimoriFailure: vi.fn(),
   maybeRefreshShikimoriMirror: vi.fn(),
+  resolveShikimoriMirror: vi.fn(async () => "shikimori.one"),
+  ensureShikimoriMirrorReady: vi.fn(async () => {}),
 }))
 
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })

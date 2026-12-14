@@ -1,9 +1,12 @@
-import { HEADERS } from "./config";
+import { API_HEADERS } from "./config";
 import {
   toActiveShikimoriOrigin,
   noteShikimoriFailure,
   maybeRefreshShikimoriMirror,
+  resolveShikimoriMirror,
+  ensureShikimoriMirrorReady,
 } from "./mirror";
+import { parseRetryAfter, shikimoriRateLimiter } from "./rate-limit";
 
 type ShikimoriCacheEntry = {
   freshUntil: number;
@@ -25,9 +28,6 @@ const SHIKIMORI_JSON_CACHE = new Map<string, ShikimoriCacheEntry>();
 // Теперь второй запрос просто ждёт первый.
 const SHIKIMORI_INFLIGHT = new Map<string, Promise<unknown>>();
 
-// Простой rate limiting для индивидуальных запросов
-let lastRequestTime = 0;
-
 // Сколько живёт запись в кэше, если вызывающий не передал ttlMs.
 // 30 секунд было мало: любая пауза между посетителями выбрасывала запись, и
 // следующий посетитель снова ждал полный сетевой круг. Ограничитель — то, что
@@ -41,7 +41,42 @@ function shikimoriCacheKey(input: string, init?: RequestInit): string {
   return `${method}:${input}:${body}`;
 }
 
+/**
+ * Ответ — HTML-страница (челлендж Cloudflare, заглушка провайдера), а не JSON.
+ *
+ * Проверяем именно html, а не «есть ли слово json»: часть прокси и зеркал
+ * отдаёт валидный JSON с content-type text/plain, такие ответы ломать нельзя.
+ */
+function isHtmlResponse(res: Response): boolean {
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
+  return contentType.includes("html");
+}
+
+/**
+ * Сбой, из-за которого имеет смысл сменить зеркало.
+ *
+ * 404/422 — валидный ответ Shikimori («тайтла нет»), их нельзя путать с
+ * поломкой зеркала: иначе каждый несуществующий id запускал бы перепроверку
+ * всех зеркал. 429 обрабатывается отдельно (пауза по `Retry-After` + stale-кэш).
+ */
+function mirrorLooksBroken(res: Response, wantsJson: boolean): boolean {
+  if (res.status === 429) return false;
+  if (res.status >= 500) return true;
+  if (res.status === 403) return true;
+  if (res.ok && wantsJson && isHtmlResponse(res)) return true;
+  return false;
+}
+
 export async function shikimoriFetch(input: string, init?: RequestInit & { next?: any }, retries = 1) {
+  // Первый запрос холодного процесса обязан дождаться выбора зеркала: прогрев
+  // при старте идёт в фоне, и запрос успевал уйти в лежащий .one, вернув пустоту
+  // (главная без «Популярного» и «Онгоингов» 14.12.2026).
+  await ensureShikimoriMirrorReady();
+
+  // Единая очередь на процесс: не больше 4 rps и 80 rpm — лимит Shikimori
+  // считается на IP, а не на соединение.
+  await shikimoriRateLimiter.acquire();
+
   const controller = new AbortController();
   const timeoutMs = 15_000;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -51,19 +86,35 @@ export async function shikimoriFetch(input: string, init?: RequestInit & { next?
     console.log(`[Shikimori] Fetching: ${targetUrl}${targetUrl !== input ? ` (зеркало для ${input})` : ""}`);
     const res = await fetch(targetUrl, {
       ...init,
-      headers: { ...HEADERS, ...(init?.headers ?? {}) },
+      headers: { ...API_HEADERS, ...(init?.headers ?? {}) },
       signal: controller.signal
     });
 
     console.log(`[Shikimori] Response status: ${res.status} for ${input}`);
-    if (res.status >= 500) {
-      // 5xx (например, Cloudflare 522 при лежащем бэкенде) — сигнал проверить
-      // остальные зеркала; фоново, без задержки ответа
-      noteShikimoriFailure();
-    }
+
     if (res.status === 429) {
-      console.warn(`[Shikimori] Rate limited for ${input}`);
+      // Игнорировать Retry-After — прямой путь к бану по IP: сначала 429, потом
+      // 403, дальше блокировка на часы. Ставим паузу для всех запросов.
+      const pauseMs = parseRetryAfter(res.headers.get("retry-after")) || 10_000;
+      shikimoriRateLimiter.pause(pauseMs);
+      console.warn(`[Shikimori] Rate limited for ${input}; пауза ${Math.round(pauseMs / 1000)} с`);
       return res; // Rate limit
+    }
+
+    const wantsJson = input.includes("/api/");
+    if (mirrorLooksBroken(res, wantsJson)) {
+      console.error(
+        `[Shikimori] Похоже на сбой зеркала (статус ${res.status}, content-type ${res.headers.get("content-type") || "нет"}) для ${targetUrl}`,
+      );
+      // Фоновая перепроверка — чтобы последующие запросы ушли на живое зеркало.
+      noteShikimoriFailure();
+
+      if (retries > 0) {
+        // Дожидаемся результата: повтор должен уйти уже на новое зеркало,
+        // иначе текущая выборка (и рендер страницы) останется пустой.
+        await resolveShikimoriMirror().catch(() => {});
+        return shikimoriFetch(input, init, retries - 1);
+      }
     }
     return res;
   } catch (error) {
@@ -73,6 +124,7 @@ export async function shikimoriFetch(input: string, init?: RequestInit & { next?
       // Exponential backoff: wait 2^retries * 100ms before retry
       const backoffMs = Math.pow(2, retries) * 100;
       await new Promise(resolve => setTimeout(resolve, backoffMs));
+      await resolveShikimoriMirror().catch(() => {});
       return shikimoriFetch(input, init, retries - 1);
     }
     throw error;
@@ -92,18 +144,9 @@ async function loadFromNetwork<T>(
   const { ttlMs, staleTtlMs, fallback } = options;
   const initialEntry = SHIKIMORI_JSON_CACHE.get(cacheKey);
 
-  // Add rate limiting delay for non-cached requests
-  const timeSinceLastRequest = Date.now() - lastRequestTime;
-  const MIN_REQUEST_INTERVAL = 200; // 200ms between requests
-
-  if (timeSinceLastRequest < MIN_REQUEST_INTERVAL) {
-    const delay = MIN_REQUEST_INTERVAL - timeSinceLastRequest;
-    await new Promise(resolve => setTimeout(resolve, delay));
-  }
-
   try {
+    // Темп запросов держит shikimoriRateLimiter внутри shikimoriFetch.
     const res = await shikimoriFetch(input, init);
-    lastRequestTime = Date.now();
 
     if (res.status === 429) {
       console.warn(`[Shikimori] Rate limit hit for ${input}, using stale cache if available`);

@@ -1,4 +1,4 @@
-import { BASE_URL, HEADERS, GENRES_MAP } from "./config";
+import { API_HEADERS, BASE_URL, GENRES_MAP } from "./config";
 import { shikimoriJson } from "./client";
 import { transformAnime, transformTopic, transformAnimeCalendar } from "./transformers";
 import { getAnimeBackdrop } from "./images";
@@ -236,8 +236,8 @@ export async function getAnimeById(
   const data = await shikimoriJson<ShikimoriAnime | null>(
     `${BASE_URL}/animes/${id}`,
     fresh
-      ? { cache: "no-store", next: { revalidate: 0 }, headers: HEADERS }
-      : { next: { revalidate: 600 }, headers: HEADERS },
+      ? { cache: "no-store", next: { revalidate: 0 }, headers: API_HEADERS }
+      : { next: { revalidate: 600 }, headers: API_HEADERS },
     {
       fallback: null,
       ttlMs: 10 * 60_000,
