@@ -154,6 +154,23 @@ async function fetchOnce(url, headers, timeoutMs) {
   }
 }
 
+// Память о недоступных хостах: зеркало, которое недавно не ответило,
+// уходит в конец списка кандидатов, чтобы не платить 15-секундный таймаут
+// на каждом запросе, пока оно мертво. Живое зеркало при этом проверяется
+// заново после TTL — самовосстановление без рестарта.
+const badHostUntil = new Map()
+const BAD_HOST_TTL_MS = 5 * 60 * 1000
+
+function isBadHost(host) {
+  const until = badHostUntil.get(host)
+  if (until === undefined) return false
+  if (until <= Date.now()) {
+    badHostUntil.delete(host)
+    return false
+  }
+  return true
+}
+
 async function fetchImage(url) {
   // data:image/... не надо фетчить — картинка уже в URL. Раньше такие адреса
   // уходили в allowlist и получали «Host not allowed: » (у data-URI нет хоста).
@@ -178,18 +195,28 @@ async function fetchImage(url) {
   // зеркала тоже надолго оседают в БД и в кэше браузера.
   const candidates = getFetchCandidates(url)
 
+  // Мёртвые зеркала — в конец очереди (стабильно, исходный порядок живых
+  // кандидатов сохраняется). Array.prototype.sort в V8 стабильна.
+  const ordered = candidates.length > 1
+    ? [...candidates].sort((a, b) =>
+        Number(isBadHost(new URL(b).hostname)) - Number(isBadHost(new URL(a).hostname)))
+    : candidates
+
   let lastError
-  for (const candidate of candidates) {
+  for (const candidate of ordered) {
     const candidateHost = new URL(candidate).hostname
     try {
       await acquireFetchSlot()
       try {
-        return await fetchOnce(candidate, buildFetchHeaders(candidateHost), timeoutMs)
+        const result = await fetchOnce(candidate, buildFetchHeaders(candidateHost), timeoutMs)
+        badHostUntil.delete(candidateHost)
+        return result
       } finally {
         releaseFetchSlot()
       }
     } catch (err) {
       lastError = err
+      badHostUntil.set(candidateHost, Date.now() + BAD_HOST_TTL_MS)
       if (candidate !== url) {
         console.warn(`[image-service] Зеркало ${candidateHost} не ответило (${err.message}), пробуем следующее`)
       }
