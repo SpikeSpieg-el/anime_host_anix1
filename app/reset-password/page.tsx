@@ -18,29 +18,33 @@ export default function ResetPasswordPage() {
 
   useEffect(() => {
     const checkSession = async () => {
-      // First try to get existing session (in case detectSessionInUrl already processed it)
-      let { data, error } = await supabase.auth.getSession()
+      // Ссылка может открыться в браузере, где уже выполнен вход в другой
+      // аккаунт: токены восстановления важнее существующей сессии.
+      const params = new URLSearchParams(window.location.hash.substring(1))
+      const accessToken = params.get("access_token")
+      const refreshToken = params.get("refresh_token")
+      const type = params.get("type")
+      let data: { session: unknown }
+      let error: unknown
 
-      if (!data.session) {
-        // Manually parse hash for access_token and refresh_token
-        // Supabase recovery links use implicit flow: #access_token=...&refresh_token=...
-        const hash = window.location.hash.substring(1)
-        const params = new URLSearchParams(hash)
-        const accessToken = params.get("access_token")
-        const refreshToken = params.get("refresh_token")
-        const type = params.get("type")
-
-        if (accessToken && refreshToken && type === "recovery") {
-          const result = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          })
-          data = result.data
-          error = result.error
-
-          // Clean the URL hash for security
-          window.history.replaceState(null, "", window.location.pathname)
-        }
+      if (accessToken && refreshToken && type === "recovery") {
+        const result = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        })
+        data = result.data
+        error = result.error
+        window.history.replaceState(null, "", window.location.pathname)
+      } else if (params.has("error") || params.has("error_description")) {
+        // Истёкшая ссылка не должна переключать форму на старую сессию.
+        data = { session: null }
+        error = true
+        window.history.replaceState(null, "", window.location.pathname)
+      } else {
+        // Ссылка могла уже быть обработана клиентом Supabase.
+        const result = await supabase.auth.getSession()
+        data = result.data
+        error = result.error
       }
 
       if (error || !data.session) {

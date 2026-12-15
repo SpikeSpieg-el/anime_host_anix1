@@ -12,6 +12,31 @@ export async function POST(request: Request) {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
+    // Supabase Auth отправит письмо через SMTP, настроенный в его dashboard.
+    // Включается только после проверки SMTP, чтобы существующий путь не сломался
+    // при выкладке. Implicit flow позволяет открыть ссылку на другом устройстве.
+    if (process.env.PASSWORD_RESET_VIA_SUPABASE_SMTP === "true") {
+      const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+      if (!supabaseUrl || !anonKey) {
+        console.error("[forgot-password] Supabase Auth is not configured")
+        return NextResponse.json(
+          { error: "Не получилось отправить письмо. Попробуйте позже." },
+          { status: 500 }
+        )
+      }
+
+      const auth = createClient(supabaseUrl, anonKey, {
+        auth: { autoRefreshToken: false, persistSession: false, flowType: "implicit" },
+      })
+      const { error } = await auth.auth.resetPasswordForEmail(email, {
+        redirectTo: "https://weeb-x.com/reset-password",
+      })
+      // Одинаковый ответ не раскрывает наличие аккаунта. Ошибки SMTP и лимиты
+      // видны оператору, но не содержат адрес или одноразовую ссылку в наших логах.
+      if (error) console.error("[forgot-password] Supabase recovery request failed", { status: error.status, code: error.code })
+      return NextResponse.json({ success: true })
+    }
+
     if (!supabaseUrl || !supabaseServiceKey) {
       console.error("[forgot-password] Missing Supabase env vars:", {
         hasUrl: !!supabaseUrl,
@@ -53,7 +78,7 @@ export async function POST(request: Request) {
     }
 
     const resetLink = data.properties.action_link
-    console.log(`[forgot-password] Reset link generated for ${email}: ${resetLink}`)
+    // Ссылка содержит одноразовый секрет и не должна попадать в логи.
 
     // HTML email template
     const html = `<!DOCTYPE html>
