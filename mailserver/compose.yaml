@@ -1,0 +1,23 @@
+# Исходящая почта. Перед запуском прочитайте docs/SELF-HOSTED-MAIL.md.
+services:
+  mailserver:
+    image: ghcr.io/docker-mailserver/docker-mailserver:17.0.0
+    hostname: mail.notify.weeb-x.com
+    restart: unless-stopped
+    stop_grace_period: 1m
+    environment:
+      SSL_TYPE: letsencrypt
+      PERMIT_DOCKER: none
+      SPOOF_PROTECTION: 1
+      ENABLE_OPENDKIM: 1
+    ports:
+      # Supabase Auth подключается по STARTTLS + логин/пароль.
+      - "587:587"
+    volumes:
+      - ./data/mail:/var/mail
+      - ./data/state:/var/mail-state
+      - ./data/logs:/var/log/mail
+      - ./data/config:/tmp/docker-mailserver
+      # Нужен весь каталог: live содержит симлинки на archive.
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /etc/localtime:/etc/localtime:ro

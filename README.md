@@ -362,6 +362,8 @@ npm run test:coverage    # отчёт coverage/
 
 ## 🚀 Развертывание
 
+Для собственной отправки писем подтверждения и сброса пароля через Supabase Cloud и self-hosted SMTP см. [пошаговую инструкцию](docs/SELF-HOSTED-MAIL.md).
+
 ### Coolify (self-hosted)
 1. Поднимите `Umami` в Coolify (сервис `umami` + `postgres:16-alpine`) и выдайте ему домен, например `https://analytics.weeb-x.com`.
 2. В интерфейсе Umami создайте сайт (**Settings → Websites → Add website**) и скопируйте `data-website-id` из сниппета Tracking code.
